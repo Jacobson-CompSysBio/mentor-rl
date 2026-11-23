@@ -1,0 +1,180 @@
+{
+  "schema_version": "mentor-rl-world-model-s2-training-proposal-v1",
+  "training_id": "world_model_s2_120b_training_v1_184n",
+  "status": "proposed_large_batch_hyperparameters",
+  "run_scope": "production",
+  "submission_ready": false,
+  "model": {
+    "model_id": "gpt-oss-120b-bf16",
+    "path": "../models/gpt-oss-120b-bf16",
+    "model_identity_sha256": "905e86330e48859268f5e51fd569acf619e6030e1508b37e6a82e61dcf0c7889",
+    "base_model_artifact_schema": "mentor-rl-base-model-artifact-v2",
+    "base_model_artifact_sha256": "b1713d10cbba7c69498037d7712c5988db95804dc62c614111e1f470d16449bc",
+    "weight_shard_count": 36
+  },
+  "corpus": {
+    "root": "data/world_model_v4/corpora/s2_production_v1_8k",
+    "manifest_sha256": "2d4e0613f3327e0e98fef908b453327cefea69350bd8d16c3f96f22acdfb1dfc",
+    "train_file": "train.jsonl",
+    "train_sha256": "aa6f22297c0d7f6b1b6aeba6e08043bf31dff0d2fc98a6a46c1dc4c5aa57e8e1",
+    "train_rows": 252160,
+    "validation_file": "validation.jsonl",
+    "validation_sha256": "355fb0245a6d8d5d8447ebfe1237086780d57542754fff0c15e6943c36272f29",
+    "validation_rows": 25216,
+    "test_panel_id": "335950a9b202d0ef9b76b2b23019e4e43638c3e8419dd1fb3feb270dd1ca8d0a",
+    "training_mix": {
+      "S2": 0.8,
+      "S1": 0.15,
+      "S0": 0.05
+    },
+    "truncation_allowed": false
+  },
+  "bank_acceptance": {
+    "path": "diagnostics/s2_training_preparation/banks_accepted_as_is.json",
+    "sha256": "f5701f79037cd40b2fff788a3ddfb8af5c33dcb08ec82cc0a95334b82818443f"
+  },
+  "initialization": {
+    "parent": "s1_checkpoint",
+    "checkpoint_path": "data/world_model_v4/checkpoints/s1_v10_120b_32n/oss120b-plain-base-tokenizer-lora-r32/slurm-5768596",
+    "run_id": "oss120b-plain-base-tokenizer-lora-r32-slurm-5768596",
+    "adapter_sha256": "b325f4bcedc987f0abf73374023481a7382742eef1ac080ffd354177173cc1ce",
+    "checkpoint_identity_sha256": "1d56251c3b6adfa62c82611d425598f3775f07e5531f5b711995e1c0b84bd8b3",
+    "parent_gate": {
+      "path": "diagnostics/s2_training_preparation/parent_verification.json",
+      "sha256": "69fec8118d158ea727c9fc268cb59f1029ca4e46de0eeb1105291ea86324775a"
+    },
+    "continue_existing_adapter": true,
+    "restore_parent_optimizer": false,
+    "restore_parent_scheduler": false,
+    "start_step": 0
+  },
+  "trainer": {
+    "implementation_status": "requires_versioned_s2_entrypoint",
+    "base_training_implementation": "scripts/train_sft_dp_tp_ep.py",
+    "production_adapter": "runtime/world_model/s2_production_adapter.py",
+    "fine_tune_configuration": "lora_r32",
+    "lora_rank": 32,
+    "lora_alpha": 64,
+    "lora_dropout": 0,
+    "lora_targets": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj"
+    ],
+    "optimizer": "AdamW",
+    "adam_beta1": 0.9,
+    "adam_beta2": 0.999,
+    "adam_epsilon": 1e-08,
+    "weight_decay": 0,
+    "max_grad_norm": 1,
+    "uniform_assistant_token_loss_weight": 1,
+    "segment_loss_telemetry": true,
+    "activation_checkpointing": true,
+    "checkpointing_use_reentrant": false
+  },
+  "run_settings": {
+    "num_nodes": 184,
+    "gpus_per_node": 8,
+    "tp_size": 8,
+    "ep_size": 8,
+    "data_parallel_size": 184,
+    "num_train_epochs": 1,
+    "per_device_train_batch_size": 1,
+    "gradient_accumulation_steps": 1,
+    "global_batch_size": 184,
+    "learning_rate": 0.0001,
+    "lr_scheduler_type": "cosine",
+    "warmup_ratio": 0.03,
+    "weight_decay": 0,
+    "max_grad_norm": 1,
+    "max_length": 8192,
+    "logging_steps": 10,
+    "eval_strategy": "steps",
+    "eval_on_start": true,
+    "per_device_eval_batch_size": 1,
+    "save_strategy": "steps",
+    "save_steps": 200,
+    "save_total_limit": 3,
+    "seed": 900913,
+    "preserve_dataset_order": false,
+    "autograd_multithreading": true,
+    "local_files_only": true,
+    "strict_tested_stack": true,
+    "bf16": true,
+    "diagnostic_snapshot_steps": [
+      200,
+      400,
+      600,
+      800,
+      1000,
+      1200,
+      1371
+    ],
+    "max_optimizer_updates": 1371,
+    "eval_steps": 200,
+    "eval_on_epoch_end": true
+  },
+  "derived_schedule": {
+    "optimizer_updates": 1371,
+    "warmup_steps": 41,
+    "replica_padding_rows": 104,
+    "sampler_seed": 900913,
+    "physical_row_exposures": 252264
+  },
+  "checkpoint_selection": {
+    "retain_immutable_adapter_snapshots": true,
+    "validation_metrics": [
+      "completion_loss",
+      "reasoning_loss",
+      "tool_call_loss",
+      "structured_answer_loss"
+    ],
+    "test_panel_access_during_training": false,
+    "promotion_requires": [
+      "Frozen S2 structured rollout evaluation",
+      "Frozen S1 retention",
+      "Frozen S0 retention"
+    ]
+  },
+  "resource_plan": {
+    "nodes": 184,
+    "gpus_per_node": 8,
+    "tensor_parallel_size": 8,
+    "expert_parallel_size": 8,
+    "data_parallel_replicas": 184,
+    "per_replica_microbatch": 1,
+    "gradient_accumulation_steps": 1,
+    "precision": "bf16",
+    "requested_partition": "batch",
+    "maximum_allocation_window": "12:00:00",
+    "single_allocation_expected_sufficient": null,
+    "continuation_policy": "Keep one logical run, the same 184-node topology, optimizer schedule, data order, RNG, and full resume state across any checkpointed allocation windows.",
+    "duration_estimate": {
+      "path": "diagnostics/s2_training_preparation/batch_partition_184n.json",
+      "sha256": "f7a19d21e7ac1d514bf18ad18e9c22ed43add37c964b30942ca8ec34a22ea2a3"
+    },
+    "gpu_preflight_required": true,
+    "throughput_calibration_updates": 100
+  },
+  "launch_preparation_remaining": [
+    "Versioned S2 trainer, corpus validator, and launcher integration; preserve frozen S1 code.",
+    "S2 loss-group telemetry and exposure receipt support.",
+    "GPU forward/backward memory check on actual longest training trace, then representative throughput calibration.",
+    "Measure 184-node throughput and validation/setup time to confirm the 12-hour allocation window; implement exact same-topology continuation if required."
+  ],
+  "baseline_recipe": {
+    "path": "config/world_model_s1_120b_training_v10_32n.json",
+    "sha256": "125fefe6c5be0260979adffc7054c79734fe51ea283f7a676556981f7b1eb677"
+  },
+  "hyperparameter_rationale": "Use the minimum requested batch-partition size, 184 nodes, to minimize the batch increase. Keep the S1 learning rate, LoRA settings, and one complete S2 pass. Global batch 184 and 1371 updates change the optimization recipe; assess validation and frozen exact evaluations before promotion. Do not linearly scale the learning rate or add repeated epochs to restore 7880 updates.",
+  "jobs_submitted": [],
+  "original_32n_proposal": {
+    "path": "config/world_model_s2_120b_training_v1_32n.proposed.json",
+    "sha256": "a9cd9f6f89b5ab32f9fcf1d932997296b97d801e82cf93e3327d5075947b9405"
+  },
+  "batch_partition_analysis": {
+    "path": "diagnostics/s2_training_preparation/batch_partition_184n.json",
+    "sha256": "f7a19d21e7ac1d514bf18ad18e9c22ed43add37c964b30942ca8ec34a22ea2a3"
+  }
+}

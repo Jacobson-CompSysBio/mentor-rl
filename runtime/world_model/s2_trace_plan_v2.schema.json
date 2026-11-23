@@ -1,0 +1,585 @@
+{
+  "$defs": {
+    "public_graph": {
+      "additionalProperties": false,
+      "properties": {
+        "graph_version": {
+          "type": "string"
+        },
+        "layers": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "directed": {
+                "type": "boolean"
+              },
+              "layer_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "layer_id",
+              "directed"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "multiplex_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "multiplex_id",
+        "graph_version",
+        "layers"
+      ],
+      "type": "object"
+    },
+    "record": {
+      "additionalProperties": false,
+      "properties": {
+        "available_at": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "observation": {
+          "additionalProperties": false,
+          "properties": {
+            "arguments": {
+              "type": "object"
+            },
+            "error_code": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string"
+            },
+            "provenance": {
+              "additionalProperties": false,
+              "properties": {
+                "graph": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "registry": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "registry",
+                "graph"
+              ],
+              "type": "object"
+            },
+            "result": {},
+            "status": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "operation",
+            "arguments",
+            "status",
+            "provenance"
+          ],
+          "type": "object"
+        },
+        "origin": {
+          "enum": [
+            "supplied",
+            "tool"
+          ]
+        },
+        "record_id": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "record_id",
+        "available_at",
+        "origin",
+        "observation"
+      ],
+      "type": "object"
+    },
+    "task": {
+      "additionalProperties": false,
+      "properties": {
+        "answer_fields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "case_id": {
+          "type": "string"
+        },
+        "family": {
+          "type": "string"
+        },
+        "framing": {
+          "enum": [
+            "direct",
+            "step"
+          ]
+        },
+        "options": {
+          "type": "object"
+        },
+        "request": {
+          "type": "object"
+        },
+        "split": {
+          "const": "train"
+        },
+        "workflow_target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "case_id",
+        "family",
+        "request",
+        "options",
+        "framing",
+        "workflow_target",
+        "split",
+        "answer_fields"
+      ],
+      "type": "object"
+    },
+    "turn": {
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "additionalProperties": false,
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "call",
+                "retry",
+                "stop",
+                "continue",
+                "defer"
+              ]
+            },
+            "reason_code": {
+              "type": "string"
+            },
+            "status": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "workflow_target": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "status",
+            "reason_code",
+            "detail",
+            "workflow_target"
+          ],
+          "type": "object"
+        },
+        "derivations": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "derivation_id": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "inputs": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "value": {}
+                  },
+                  "required": [
+                    "source",
+                    "pointer",
+                    "value"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "operation": {
+                "enum": [
+                  "reference_policy_execution",
+                  "list_length",
+                  "path_hop_count",
+                  "unique_gene_ids",
+                  "neighbor_page_chain",
+                  "measured_value",
+                  "supporting_layer_ids",
+                  "set_union",
+                  "set_intersection",
+                  "rank_from_histogram",
+                  "exact_percentile",
+                  "inclusive_hub_threshold",
+                  "visible_component_edges",
+                  "component_partition"
+                ]
+              },
+              "output": {},
+              "output_path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "parameters": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "derivation_id",
+              "operation",
+              "inputs",
+              "parameters",
+              "output",
+              "output_path"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "evidence_inventory": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "identities": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "gene_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "literal": {},
+              "registry_evidence_ids": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              "state": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "literal",
+              "gene_id",
+              "state",
+              "registry_evidence_ids"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "index": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "missing_work": {
+          "additionalProperties": false,
+          "properties": {
+            "coverage": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "issue_code": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "next_call": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "arguments": {
+                      "type": "object"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "arguments"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "next_call",
+            "issue_code",
+            "coverage"
+          ],
+          "type": "object"
+        },
+        "policy_entrypoint": {
+          "type": "string"
+        },
+        "provenance": {
+          "additionalProperties": false,
+          "properties": {
+            "graph": {
+              "items": {
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "registry": {
+              "items": {
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "registry",
+            "graph"
+          ],
+          "type": "object"
+        },
+        "request_interpretation": {
+          "additionalProperties": false,
+          "properties": {
+            "answer_fields": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "framing": {
+              "enum": [
+                "direct",
+                "step"
+              ]
+            },
+            "operation": {
+              "type": "string"
+            },
+            "query_kind": {
+              "type": "object"
+            },
+            "scope": {
+              "type": "object"
+            },
+            "workflow_target": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "operation",
+            "scope",
+            "query_kind",
+            "answer_fields",
+            "framing",
+            "workflow_target"
+          ],
+          "type": "object"
+        },
+        "result": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "used_record_ids": {
+          "items": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "visible_record_ids": {
+          "items": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "index",
+        "request_interpretation",
+        "visible_record_ids",
+        "used_record_ids",
+        "identities",
+        "evidence_inventory",
+        "policy_entrypoint",
+        "missing_work",
+        "result",
+        "provenance",
+        "derivations",
+        "decision"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "urn:mentor-rl:s2-trace-plan:v2",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "baseline_case_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "binding_reference_policy": {
+      "type": "string"
+    },
+    "case_id": {
+      "type": "string"
+    },
+    "case_spec_bundle_id": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "disposition": {
+      "enum": [
+        "editable",
+        "protected"
+      ]
+    },
+    "execution_source": {
+      "type": "object"
+    },
+    "plan_id": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "public_graph": {
+      "$ref": "#/$defs/public_graph"
+    },
+    "records": {
+      "items": {
+        "$ref": "#/$defs/record"
+      },
+      "type": "array"
+    },
+    "schema_version": {
+      "const": "mentor-rl-s2-trace-plan-v2"
+    },
+    "task": {
+      "$ref": "#/$defs/task"
+    },
+    "tool_events": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "call": {
+            "additionalProperties": false,
+            "properties": {
+              "arguments": {
+                "type": "object"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "arguments"
+            ],
+            "type": "object"
+          },
+          "record_id": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "response": {
+            "type": "object"
+          },
+          "turn_index": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "turn_index",
+          "call",
+          "response",
+          "record_id"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "turns": {
+      "items": {
+        "$ref": "#/$defs/turn"
+      },
+      "minItems": 1,
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema_version",
+    "plan_id",
+    "case_spec_bundle_id",
+    "case_id",
+    "disposition",
+    "baseline_case_sha256",
+    "binding_reference_policy",
+    "task",
+    "public_graph",
+    "execution_source",
+    "records",
+    "turns",
+    "tool_events"
+  ],
+  "title": "S2 v2 visible-prefix execution plan",
+  "type": "object"
+}

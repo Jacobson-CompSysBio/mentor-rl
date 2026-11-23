@@ -1,0 +1,822 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mentor-rl:s2:case-specs:v2",
+  "title": "S2 v2 declarative case specification bundle",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "mentor-rl-s2-case-specs-v2"
+    },
+    "bundle_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "baseline": {
+      "$ref": "#/$defs/pin"
+    },
+    "baseline_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "convention_audit": {
+      "$ref": "#/$defs/pin"
+    },
+    "convention_audit_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "release_policy": {
+      "$ref": "#/$defs/pin"
+    },
+    "training_artifact": {
+      "$ref": "#/$defs/pin"
+    },
+    "metadata_input_pins": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/pin"
+      },
+      "minItems": 1
+    },
+    "renderer_slots": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1
+    },
+    "derivation_profiles": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "minItems": 1
+      }
+    },
+    "contrastive_rules": {
+      "type": "object",
+      "properties": {
+        "dimensions": {
+          "type": "object"
+        },
+        "required_validation": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "dimensions",
+        "required_validation"
+      ],
+      "additionalProperties": false
+    },
+    "families": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^S2\\.(?:[1-9]|1[0-3])$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/family"
+      },
+      "minProperties": 13,
+      "maxProperties": 13
+    },
+    "shape_definitions": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(request|result)_[0-9a-f]{64}$"
+      },
+      "additionalProperties": {
+        "type": "object"
+      },
+      "minProperties": 1
+    },
+    "cases": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/case"
+      },
+      "minItems": 394,
+      "maxItems": 394
+    },
+    "exclusions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/exclusion"
+      },
+      "minItems": 5,
+      "maxItems": 5
+    }
+  },
+  "required": [
+    "schema_version",
+    "bundle_id",
+    "baseline",
+    "baseline_id",
+    "convention_audit",
+    "convention_audit_id",
+    "release_policy",
+    "training_artifact",
+    "metadata_input_pins",
+    "renderer_slots",
+    "derivation_profiles",
+    "contrastive_rules",
+    "families",
+    "shape_definitions",
+    "cases",
+    "exclusions"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "pin": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "baseline_case": {
+      "type": "object",
+      "properties": {
+        "case_id": {
+          "type": "string",
+          "pattern": "^S2\\.(?:[1-9]|1[0-3])\\.[1-9][0-9]*$"
+        },
+        "correct": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "disposition": {
+          "enum": [
+            "editable",
+            "protected"
+          ]
+        },
+        "evaluation_rows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "family": {
+          "type": "string",
+          "pattern": "^S2\\.(?:[1-9]|1[0-3])$"
+        },
+        "raw_rows_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "source_groups": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "training_rows": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "case_id",
+        "correct",
+        "disposition",
+        "evaluation_rows",
+        "family",
+        "raw_rows_sha256",
+        "source_groups",
+        "training_rows"
+      ],
+      "additionalProperties": false
+    },
+    "binding_definition": {
+      "type": "object",
+      "properties": {
+        "generator": {
+          "type": "string",
+          "pattern": "^(runtime\\.world_model\\.|scripts\\.build_world_model_s2_production)[A-Za-z0-9_.]+$"
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "requirements": {
+          "type": "string",
+          "minLength": 1
+        },
+        "generator_parameters": {
+          "type": "object"
+        },
+        "implementation_gap": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "generator",
+        "variants",
+        "requirements"
+      ],
+      "additionalProperties": false
+    },
+    "shape_variant": {
+      "type": "object",
+      "properties": {
+        "shape_id": {
+          "type": "string",
+          "pattern": "^(request|result)_[0-9a-f]{64}$"
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "shape_id",
+        "rows"
+      ],
+      "additionalProperties": false
+    },
+    "evidence_state": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1
+        },
+        "collection_state": {
+          "enum": [
+            "failed",
+            "complete",
+            "bounded",
+            "truncated",
+            "not_declared"
+          ]
+        },
+        "selection_mode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "input_cursor_present": {
+          "type": "boolean"
+        },
+        "next_cursor_present": {
+          "type": "boolean"
+        },
+        "total_count_known": {
+          "type": "boolean"
+        },
+        "graph_version_relation": {
+          "enum": [
+            "unattributed",
+            "matching",
+            "different"
+          ]
+        },
+        "visible_flags": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
+      "required": [
+        "operation",
+        "status",
+        "collection_state",
+        "selection_mode",
+        "input_cursor_present",
+        "next_cursor_present",
+        "total_count_known",
+        "graph_version_relation",
+        "visible_flags"
+      ],
+      "additionalProperties": false
+    },
+    "evidence_pattern": {
+      "type": "object",
+      "properties": {
+        "pattern_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "observations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence_state"
+          },
+          "minItems": 0
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "pattern_id",
+        "observations",
+        "rows"
+      ],
+      "additionalProperties": false
+    },
+    "call": {
+      "type": "object",
+      "properties": {
+        "tool": {
+          "type": "string",
+          "minLength": 1
+        },
+        "response_status": {
+          "type": "string",
+          "minLength": 1
+        },
+        "argument_shape_id": {
+          "type": "string",
+          "pattern": "^(request|result)_[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "tool",
+        "response_status",
+        "argument_shape_id"
+      ],
+      "additionalProperties": false
+    },
+    "execution_pattern": {
+      "type": "object",
+      "properties": {
+        "pattern_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "calls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/call"
+          },
+          "minItems": 0
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "pattern_id",
+        "calls",
+        "rows"
+      ],
+      "additionalProperties": false
+    },
+    "contrast": {
+      "type": "object",
+      "properties": {
+        "dimension": {
+          "enum": [
+            "complete_vs_bounded",
+            "existence_vs_exhaustive",
+            "standalone_vs_workflow",
+            "direction_and_representation"
+          ]
+        },
+        "selector": {
+          "type": "string",
+          "minLength": 1
+        },
+        "alternative_values": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "boolean",
+              "null"
+            ]
+          },
+          "minItems": 1
+        },
+        "counterpart_case_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^S2\\.(?:[1-9]|1[0-3])\\.[1-9][0-9]*$"
+          },
+          "minItems": 1
+        },
+        "status": {
+          "const": "requires_fixture_validation"
+        }
+      },
+      "required": [
+        "dimension",
+        "selector",
+        "alternative_values",
+        "counterpart_case_ids",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "exclusion": {
+      "type": "object",
+      "properties": {
+        "case_id": {
+          "type": "string",
+          "pattern": "^S2\\.(?:[1-9]|1[0-3])\\.[1-9][0-9]*$"
+        },
+        "family": {
+          "type": "string",
+          "pattern": "^S2\\.(?:[1-9]|1[0-3])$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "authorization": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "$ref": "#/$defs/pin"
+        }
+      },
+      "required": [
+        "case_id",
+        "family",
+        "title",
+        "kind",
+        "reason",
+        "authorization",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "family": {
+      "type": "object",
+      "properties": {
+        "contract_route": {
+          "type": "object",
+          "properties": {
+            "contract_version": {
+              "type": "string",
+              "minLength": 1
+            },
+            "system_prompt_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "tools_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "contract_version",
+            "system_prompt_sha256",
+            "tools_sha256"
+          ],
+          "additionalProperties": false
+        },
+        "tool_names": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "contract_route",
+        "tool_names"
+      ],
+      "additionalProperties": false
+    },
+    "case": {
+      "type": "object",
+      "properties": {
+        "case_id": {
+          "type": "string",
+          "pattern": "^S2\\.(?:[1-9]|1[0-3])\\.[1-9][0-9]*$"
+        },
+        "family": {
+          "type": "string",
+          "pattern": "^S2\\.(?:[1-9]|1[0-3])$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "catalog_line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "disposition": {
+          "enum": [
+            "editable",
+            "protected"
+          ]
+        },
+        "baseline": {
+          "$ref": "#/$defs/baseline_case"
+        },
+        "binding": {
+          "type": "object",
+          "properties": {
+            "module": {
+              "type": "string",
+              "minLength": 1
+            },
+            "predicate": {
+              "type": "string",
+              "pattern": "^(runtime\\.world_model\\.|scripts\\.build_world_model_s2_production)[A-Za-z0-9_.]+$"
+            },
+            "definition": {
+              "$ref": "#/$defs/binding_definition"
+            }
+          },
+          "required": [
+            "module",
+            "predicate",
+            "definition"
+          ],
+          "additionalProperties": false
+        },
+        "request": {
+          "type": "object",
+          "properties": {
+            "projection_fields": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 0
+            },
+            "shape_variants": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/shape_variant"
+              },
+              "minItems": 1
+            },
+            "selector_values": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "minItems": 1
+              }
+            }
+          },
+          "required": [
+            "projection_fields",
+            "shape_variants",
+            "selector_values"
+          ],
+          "additionalProperties": false
+        },
+        "evidence": {
+          "type": "object",
+          "properties": {
+            "requirements": {
+              "type": "string",
+              "minLength": 1
+            },
+            "patterns": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/evidence_pattern"
+              },
+              "minItems": 1
+            },
+            "sufficiency": {
+              "const": "family_reference_policy_at_visible_prefix"
+            }
+          },
+          "required": [
+            "requirements",
+            "patterns",
+            "sufficiency"
+          ],
+          "additionalProperties": false
+        },
+        "execution": {
+          "type": "object",
+          "properties": {
+            "reference_policy": {
+              "type": "string",
+              "pattern": "^(runtime\\.world_model\\.|scripts\\.build_world_model_s2_production)[A-Za-z0-9_.]+$"
+            },
+            "policy_kind": {
+              "enum": [
+                "evidence_planner",
+                "diagnostic_builder",
+                "family_card_solver"
+              ]
+            },
+            "production_adapter": {
+              "type": "string",
+              "pattern": "^(runtime\\.world_model\\.|scripts\\.build_world_model_s2_production)[A-Za-z0-9_.]+$"
+            },
+            "context_preparer": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(runtime\\.world_model\\.|scripts\\.build_world_model_s2_production)[A-Za-z0-9_.]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "validator": {
+              "type": "string",
+              "pattern": "^(runtime\\.world_model\\.|scripts\\.build_world_model_s2_production)[A-Za-z0-9_.]+$"
+            },
+            "patterns": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/execution_pattern"
+              },
+              "minItems": 1
+            },
+            "observed_patterns_are_exhaustive": {
+              "const": false
+            }
+          },
+          "required": [
+            "reference_policy",
+            "policy_kind",
+            "production_adapter",
+            "context_preparer",
+            "validator",
+            "patterns",
+            "observed_patterns_are_exhaustive"
+          ],
+          "additionalProperties": false
+        },
+        "result": {
+          "type": "object",
+          "properties": {
+            "catalog_shape_id": {
+              "type": "string",
+              "pattern": "^(request|result)_[0-9a-f]{64}$"
+            },
+            "shape_variants": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/shape_variant"
+              },
+              "minItems": 1
+            },
+            "root_fields": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            },
+            "schema_scope": {
+              "const": "observed_structure_only_family_validator_is_authority"
+            },
+            "value_source": {
+              "const": "reference_policy_and_source_tool_fixtures"
+            }
+          },
+          "required": [
+            "catalog_shape_id",
+            "shape_variants",
+            "root_fields",
+            "schema_scope",
+            "value_source"
+          ],
+          "additionalProperties": false
+        },
+        "completion": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "resolved",
+                "not_found",
+                "ambiguous",
+                "invalid_input",
+                "error"
+              ]
+            },
+            "decision": {
+              "enum": [
+                "stop",
+                "continue",
+                "defer"
+              ]
+            },
+            "framing": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "direct",
+                  "step"
+                ]
+              },
+              "minItems": 1
+            },
+            "blocked_reason_required": {
+              "type": "boolean"
+            },
+            "reason_source": {
+              "const": "visible_request_and_execution_state"
+            }
+          },
+          "required": [
+            "status",
+            "decision",
+            "framing",
+            "blocked_reason_required",
+            "reason_source"
+          ],
+          "additionalProperties": false
+        },
+        "derivation_profile": {
+          "type": "string",
+          "pattern": "^S2\\.(?:[1-9]|1[0-3])$"
+        },
+        "contrastive_candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/contrast"
+          },
+          "minItems": 0
+        },
+        "convention_profile": {
+          "enum": [
+            null,
+            "mentor-rl-s2-conventions-v2"
+          ]
+        }
+      },
+      "required": [
+        "case_id",
+        "family",
+        "title",
+        "catalog_line",
+        "disposition",
+        "baseline",
+        "binding",
+        "request",
+        "evidence",
+        "execution",
+        "result",
+        "completion",
+        "derivation_profile",
+        "contrastive_candidates",
+        "convention_profile"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

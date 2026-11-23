@@ -1,0 +1,76 @@
+{
+  "schema_version": "mentor-rl-s2-release-policy-v2-natural-language",
+  "release_id": "s2_production_v2_nl_8k",
+  "supersedes": {
+    "path": "config/world_model_s2_release_v2_pairs.json",
+    "sha256": "adcae0e3665fdfadfdb9b869ed8eaeaece7c2476230a4ade03ceca95eec2e9ac"
+  },
+  "source_release": {
+    "path": "data/world_model_v4/corpora/s2_production_v2_8k/manifest.json",
+    "sha256": "f2d3036c39d916dec9ff2438e2307df28550d5c5b87d3ffa1d2ef830617a869f"
+  },
+  "scope": "deterministic_natural_language_current_turn_thinking_overlay",
+  "training": {
+    "train_rows": 308920,
+    "editable_s2_rows": 151904,
+    "protected_s2_rows": 95232,
+    "replay_rows": 61784,
+    "stage_counts": {
+      "S2": 247136,
+      "S1": 46338,
+      "S0": 15446
+    },
+    "max_length": 8192,
+    "truncation_allowed": false,
+    "row_ids_and_order": "unchanged",
+    "per_case_quotas": "unchanged"
+  },
+  "mutation_policy": {
+    "only_current_turn_assistant_thinking": true,
+    "nonthinking_fields": "exactly_unchanged",
+    "historical_thinking": "exactly_unchanged",
+    "protected_and_replay_rows": "exact_raw_bytes",
+    "held_out_files": "opaque_hash_and_copy_only",
+    "semantic_changes_authorized": false,
+    "metadata_lineage": "sidecars_only"
+  },
+  "reasoning": {
+    "renderer": "runtime/world_model/s2_natural_language_v2.py",
+    "independent_validator": "runtime/world_model/s2_natural_language_validation_v2.py",
+    "source_facts": "authenticated_published_reasoning_payloads",
+    "full_fact_and_container_order_preservation": true,
+    "natural_language_only": true,
+    "json_fallback_allowed": false,
+    "llm_rewrites_applied": false
+  },
+  "contrastive": {
+    "pair_count": 640,
+    "endpoints_requests_fixtures_and_dimensions": "unchanged",
+    "model_trace_hashes_and_pair_ids": "recomputed",
+    "deferred_cells": [
+      {
+        "family": "S2.4",
+        "dimension": "complete_vs_bounded",
+        "authorization": "Defer this category and build v2",
+        "deferred_to": "next_version",
+        "reason": "User-approved deferral after checked candidates exceeded the fixed 8192-token limit and the alternate diagnostic failed the unchanged source validator. Semantic applicability is retained as unresolved.",
+        "evidence": {
+          "path": "diagnostics/s2_v2_pairs_build/s2_4_bounded_deferral_v2.json",
+          "sha256": "3ff4c310a6503503330d96a4300b31393ae0af23ea16c5d00862b4f763e36809"
+        }
+      }
+    ]
+  },
+  "next_version_plan": {
+    "variation": "reviewed prose and dependency-preserving step-order variation",
+    "rewrites": "validated cached local gpt-oss-120b-bf16 reasoning rewrites",
+    "regression": "fit a diagnostic to the preceding completed release aggregate results; use v2 results once available, retaining v1 for comparison",
+    "deferred_contrastive_cells": [
+      "S2.4/complete_vs_bounded"
+    ]
+  },
+  "submission_authorized": false,
+  "training_ready": false,
+  "jobs_submitted": false,
+  "dashboard": "user_will_regenerate; no_dashboard_changes_by_builder"
+}
