@@ -4,8 +4,12 @@ The page compares gold traces: the first training row for each outcome of a
 question type, the rule the S1 catalog uses. For a pair of versions, the
 newer one picks its gold traces, and each is paired with the row that has
 the same id in the older one, so an edit shows as a before/after of one
-question. Rows that a version regenerated have new ids and no pair. Every
-training row is also counted, so an edit that no gold trace shows still
+question. When the newer gold row is new (an added or regenerated row), the
+pair shows instead the newer version's first row of that outcome that the
+older version also has and that changed, so its edit can still be marked word
+by word. An outcome with no such edited row is shown as regenerated, without
+marks.
+Every training row is also counted, so an edit that no gold trace shows still
 appears as an edit count.
 
 A registry version with corpus_root: null has no corpus on disk; the page
@@ -172,13 +176,17 @@ def scan(entry: dict) -> dict:
 
     Rows share a system prompt and tool list: one per version in S0 and S1, one
     per family in S2. Each distinct pair is kept once, with the families that
-    use it, and prompt_of says which one each row uses.
+    use it, and prompt_of says which one each row uses. keys holds each row's
+    (type, outcome), in training order, for pairing rows across versions.
     """
-    parts, types, gold, prompt_of, prompts, index = {}, {}, {}, {}, [], {}
+    parts, types, gold, prompt_of, prompts, index, keys = {}, {}, {}, {}, [], {}, {}
     for row in read_rows(entry):
         trace, hashed = question_type(row), row_parts(row)
         parts[row["row_id"]], types[row["row_id"]] = hashed, trace
-        gold.setdefault((trace, gold_key(row)), row)
+        key = (trace, gold_key(row))
+        key = KEYS.setdefault(key, key)
+        keys[row["row_id"]] = key
+        gold.setdefault(key, row)
         shared = (hashed[(0, "system prompt")], hashed[(-1, "tool definitions")])
         if shared not in index:
             index[shared] = len(prompts)
@@ -191,7 +199,7 @@ def scan(entry: dict) -> dict:
         prompt["families"] = sorted(prompt["families"], key=type_order)
     order = sorted(range(len(prompts)), key=lambda i: type_order(prompts[i]["families"][0]))
     renumber = {old: new for new, old in enumerate(order)}
-    return {"parts": parts, "types": types, "gold": gold, "prompts": [prompts[i] for i in order],
+    return {"parts": parts, "types": types, "gold": gold, "keys": keys, "prompts": [prompts[i] for i in order],
             "prompt_of": {row_id: renumber[i] for row_id, i in prompt_of.items()}}
 
 
@@ -230,15 +238,25 @@ def compare(stage: dict, old: dict, new: dict, scans: dict) -> tuple[dict, set[s
             rows[trace]["removed"] += 1
 
     # Pair each gold trace of the newer version with the same row in the older one.
+    # When the newer gold row is new, use the newer version's first row of the same
+    # outcome that the older version also has and that changed, so the pair can
+    # mark its edit. An unchanged shared row would hide that the outcome was regenerated.
+    shared = {}
+    for row_id, key in b["keys"].items():
+        if row_id in a["parts"] and a["parts"][row_id] != b["parts"][row_id]:
+            shared.setdefault(key, row_id)
     old_gold_ids = {row["row_id"] for row in a["gold"].values()}
     needed, tally, traces = set(), defaultdict(Counter), []
     for key in sorted(a["gold"].keys() | b["gold"].keys(), key=gold_order):
         trace, after = key[0], b["gold"].get(key)
+        after_id = after["row_id"] if after else None
+        if after_id and after_id not in a["parts"] and key in shared:
+            after_id = shared[key]
         before_id, labels = None, []
         if after is None:
             state, before_id = "removed", a["gold"][key]["row_id"]
-        elif after["row_id"] in a["parts"]:
-            before_id = after["row_id"]
+        elif after_id in a["parts"]:
+            before_id = after_id
             labels = sorted(changed_labels(a["parts"][before_id], b["parts"][before_id]))
             state = "edited" if labels else "identical"
             if labels and before_id not in old_gold_ids:
@@ -249,7 +267,7 @@ def compare(stage: dict, old: dict, new: dict, scans: dict) -> tuple[dict, set[s
             state = "added"
         tally[trace][state] += 1
         traces.append({"type": trace, "outcome": describe(key[1]), "state": state,
-                       "old": before_id, "new": after["row_id"] if after else None, "fields": labels})
+                       "old": before_id, "new": after_id, "fields": labels})
 
     names = type_names(list(a["gold"].values()) + list(b["gold"].values()))
     types = [{
@@ -337,6 +355,9 @@ def main() -> None:
         for new in available[index + 1:]:
             record, extra = compare(stage, old, new, scans)
             needed[old["version"]] |= extra
+            # A pair can show a newer row that is not that version's gold trace.
+            gold_ids = {row["row_id"] for row in scans[new["version"]]["gold"].values()}
+            needed[new["version"]] |= {t["new"] for t in record["traces"] if t["new"] and t["new"] not in gold_ids}
             write_json(root / "diffs" / f"{old['version']}_{new['version']}.json", record)
             print(f"{old['version']} -> {new['version']}: gold {record['gold']}")
 

@@ -1,7 +1,8 @@
 """Render the dashboard site from the collected JSON files.
 
 Writes an index of stage labels (with the hand-written executive summary
-above them, once it exists) and one page per stage with versions. The stage
+above them, once it exists, and the reader's guide in dashboard/notes/readme.md
+below them) and one page per stage with versions. The stage
 page embeds each version's gold traces once, with a small record per pair
 of versions, and its tabs show:
 
@@ -109,12 +110,18 @@ def stage_data(stage: dict, data: Path) -> dict | None:
             note = markdown(NOTES / label / f"{key}.md")
             if note:
                 notes[key] = str(note)
-    # The page opens on the current version against the one before it.
+    # The page opens on the current version against the one before it. When the
+    # current version is the oldest on disk, it opens on it against the newest
+    # later version with a gate run, so a newer score shows; else the newest pair.
     current, default = stage.get("current"), None
     if pairs:
         default = available[-2:]
         if current in available and available.index(current) > 0:
             default = [available[available.index(current) - 1], current]
+        elif current in available:
+            scored = [name for name in available[1:] if gates[name]]
+            if scored:
+                default = [current, scored[-1]]
     # Tools describe the current version, or the newest one on disk. When its
     # families offer different tools (S2), each tool names the families offering it.
     shown = current if current in available else (available[-1] if available else None)
@@ -170,13 +177,14 @@ def render(registry: Path, data: Path, out: Path) -> None:
 
     out.mkdir(parents=True, exist_ok=True)
     summary = markdown(NOTES / "executive-summary.md")
+    readme = markdown(NOTES / "readme.md")
     index = out / "index.html"
-    index.write_text(env.get_template("index.html.j2").render(stages=stages, links=links, summary=summary),
-                     encoding="utf-8")
+    index.write_text(env.get_template("index.html.j2").render(stages=stages, links=links, summary=summary,
+                                                              readme=readme), encoding="utf-8")
     print(index)
     bundle = out / BUNDLE
     bundle.write_text(env.get_template("index.html.j2").render(
-        stages=stages, links={name: f"?stage={name}" for name in bundled}, summary=summary,
+        stages=stages, links={name: f"?stage={name}" for name in bundled}, summary=summary, readme=readme,
         pages=embed(bundled)), encoding="utf-8")
     print(f"{bundle}: {bundle.stat().st_size / 1e6:.1f} MB")
 

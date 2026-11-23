@@ -56,6 +56,74 @@ versions:
     review. Training run slurm-5856263 completed 1,371 optimizer updates on 184 nodes. Evaluation
     slurm-5902168 scored 20,320 of the 25,216 test rows correct (80.58%) under report_only_v1, which
     sets no pass mark. The Failures tab shows where the other 4,896 go wrong.
+  v2: >-
+    The first revision, published 2026-11-16 (s2_production_v2_8k), under the
+    release policy `config/world_model_s2_release_v2_pairs.json`. It rewrites
+    the traces of the 208 question types that scored below 95% in v1, to the v2
+    trace conventions, and keeps the other 186 types byte-identical (95,232
+    rows). It adds 640 contrastive pairs (32 for each of 20 family and dimension
+    cells) and expands 114 editable types: 79 reach 1,024 rows, 35 get 528-1,008,
+    and 94 stay at 512. That gives 247,136 S2 training rows, 45,408 more than v1,
+    and 308,920 in all with 46,338 S1 and 15,446 S0 replay rows (80/15/5). Every
+    v1 row ID is kept, so edited traces pair with their v1 rows on the Compare
+    tab; added rows have new IDs. Validation and test are v1's files, unchanged
+    by hash. Local 120B rewrites, wider wording variation, and the S2.4
+    complete-versus-bounded pairs are deferred to the next version. Training run
+    slurm-5936188 failed at its first optimizer update on 2026-11-17, when HIP
+    could not run the gradient-clipping kernel. A repaired retry was queued and
+    then cancelled the same day so the reasoning could be rewritten in English
+    (v2-nl), so v2 was never trained. Details are in
+    `docs/s2_v2_pairs_release.md`.
+  v2-nl: >-
+    v2 with its revised reasoning rewritten as plain English, published
+    2026-11-17 (s2_production_v2_nl_8k) under
+    `config/world_model_s2_release_v2_natural_language.json`. In the 151,904
+    rows of the 208 revised types, the current turn's thinking (279,857
+    assistant thinking turns) is rendered as deterministic, human-readable
+    English. No LLM rewrites it: an independent parser checks each value, type,
+    list order, negation, and scope against the row's source facts. Requests,
+    tool calls and results, final answers, metadata, and earlier turns' reasoning
+    keep v2's values. The 95,232 protected S2 rows and 61,784 S1 and S0 replay
+    rows are byte-identical, and row IDs, order, per-type counts, the 640
+    contrastive pairs, and the held-out files are unchanged. The longest training
+    trace is 8,131 of 8,192 tokens. The data checks and a fresh byte-identical
+    rebuild pass. Details are in `docs/s2_v2_natural_language_release.md`.
+    Training run slurm-5944721 completed 1,679 optimizer updates on 184 nodes with
+    a repaired trainer: it replays the router's expert choices when it recomputes
+    activations, and computes the gradient-clipping factor on the CPU. Evaluation
+    slurm-5944750 scored 17,716 of 25,216 test rows correct (70.26% ± 0.29),
+    10.33 points below v1, and failed the structured_95_v1 gate (95%). Most of the
+    drop is in the 186 protected types, whose training rows are byte-identical to
+    v1's: they fell from 98.89% to 84.00%, while the 208 revised types fell from
+    64.21% to 57.97%. Since protected data did not change, the drop is not explained
+    by the new reasoning alone; the run's trainer also changed.
+  v3: >-
+    A rebuild from v1's rows, published 2026-11-19 (s2_production_v3_8k). It keeps
+    v1's 394 types at 512 training rows each and v1's 37,824 S1 and 12,608 S0
+    replay rows, for 252,160 in all. v2's 114 expanded types and 640 contrastive
+    pairs are dropped. The reasoning of every S2 training row is rewritten, the
+    186 protected types included, as short traces about the row itself: the
+    evidence IDs, the values that settle the question, and the exact call to
+    make. Each family follows one convention, and the median reasoning per row is
+    about half of v1's (496 characters for protected types and 593 for revised,
+    against 857 and 992). Requests, tool calls and results, final answers, and
+    metadata are v1's, except 64 S2.7.13 rows whose injected empty pages were
+    removed (6 calls became 4). Every row fits the evaluation limits: tool-call
+    turns stay under 1,024 tokens, final answers are valid JSON, and the longest
+    trace is 7,355 tokens. Validation and test are v1's files, unchanged by hash.
+    Training run slurm-5954302 completed 1,371 optimizer updates on 184 nodes,
+    with v2-nl's repaired trainer and the same recipe, so v2-nl against v3
+    separates the data change. A generation alarm on 32 more nodes answered 394
+    validation questions at each 200-update snapshot; its final panel scored
+    80.5% ± 2.0. Evaluation slurm-5954314 scored 20,522 of 25,216 test rows
+    correct (81.38% ± 0.25), +0.80 ± 0.35 points over v1, and failed the
+    structured_95_v1 gate (95%). The revised types rose from v1's 64.21% to 73.07%
+    (+8.86 ± 0.57), and the protected types fell from 98.89% to 90.68%
+    (−8.21 ± 0.28), with 41 of them down more than two standard errors. The
+    token-limit failures of v2-nl are gone, and 206 types reach 95%, against 186
+    in v1. The validation loss logged during training (1.63) compares the model
+    with v1-style reasoning, so it is not comparable with v1's. A v3-style
+    validation split (25,128 rows) now exists for re-scoring.
 
 # Question-type text, keyed by catalog case (S2.9.3). Case names come from the
 # section titles in S2-question-classes.md; add a sentence here to explain one.

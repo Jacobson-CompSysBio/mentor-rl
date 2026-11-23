@@ -121,6 +121,21 @@ function turnRows(oldMessages, newMessages, markWords) {
 const number = (n) => n.toLocaleString("en-US");
 const percent = (pair) => `${((100 * pair[0]) / pair[1]).toFixed(2)}%`;
 const rate = (value) => `${(100 * value).toFixed(2)}%`;
+// One standard error of a rate over n test rows, sqrt(p(1-p)/n), in the rate's
+// units. It measures which rows the test panel happened to draw, not how much
+// a retrained model would differ, and it is 0 at 0% and 100%.
+const stderr = (p, n) => (n ? Math.sqrt((p * (1 - p)) / n) : null);
+const points = (x) => (100 * x).toFixed(2);
+const withSE = (p, n) => (n ? `${rate(p)} ± ${points(stderr(p, n))}` : rate(p));
+const percentSE = (pair) => withSE(pair[0] / pair[1], pair[1]);
+// A headline rate for a tile, with its standard error in smaller type beside it.
+const headline = (p, n) => `${rate(p)}${n ? ` <span class="se">± ${points(stderr(p, n))}</span>` : ""}`;
+// The change from rate p (n rows) to rate q (m rows) in percentage points, with
+// the standard error of the difference of two independent rates. Both runs score
+// the same rows, so the true error of the change is usually somewhat smaller.
+const change = (p, n, q, m) => `${q >= p ? "+" : "−"}${points(Math.abs(q - p))}` +
+  (n && m ? ` ± ${points(Math.sqrt(stderr(p, n) ** 2 + stderr(q, m) ** 2))}` : "");
+const pairChange = (before, after) => change(before[0] / before[1], before[1], after[0] / after[1], after[1]);
 const SPLITS = ["train", "validation", "test"];
 
 function familyOf(type) {
@@ -275,10 +290,10 @@ function typeView(data, type, traces, a, b, key, showUnchanged) {
   if (before && after) {
     const direction = after[0] > before[0] ? "up" : after[0] < before[0] ? "down" : "";
     accuracy = `<span class="acc ${direction}">${before[0]} → ${after[0]} of ${after[1]} correct ` +
-      `(${percent(before)} → ${percent(after)})</span> · `;
+      `(${percent(before)} → ${percent(after)}, ${pairChange(before, after)} pts)</span> · `;
   } else if (before || after) {
     const only = after || before, v = after ? b : a;
-    accuracy = `<span class="acc">${v.version}: ${only[0]} of ${only[1]} correct (${percent(only)})</span> · `;
+    accuracy = `<span class="acc">${v.version}: ${only[0]} of ${only[1]} correct (${percentSE(only)})</span> · `;
   }
   const r = type.rows;
   let rows = `${number(r.edited)} of ${number(r.total)} training rows edited`;
@@ -340,8 +355,10 @@ function pairView(data, a, b, pair, showUnchanged, order = "catalog") {
   const g = pair.gold, r = pair.rows;
   const frozen = Object.entries(pair.held_out_frozen).filter(([, same]) => !same).map(([name]) => name);
   const accuracy = a.gate && b.gate && a.gate.overall && b.gate.overall
-    ? `<div class="tile-value">${percent(a.gate.overall)} → ${percent(b.gate.overall)}</div>` +
-      `<div class="tile-note">gate ${a.gate.passed ? "passed" : "failed"} → ${b.gate.passed ? "passed" : "failed"}</div>`
+    ? `<div class="tile-value">${headline(a.gate.overall[0] / a.gate.overall[1], a.gate.overall[1])} → ` +
+      `${headline(b.gate.overall[0] / b.gate.overall[1], b.gate.overall[1])}</div>` +
+      `<div class="tile-note">change ${pairChange(a.gate.overall, b.gate.overall)} pts<br>` +
+      `gate ${verdict(a.gate)} → ${verdict(b.gate)}</div>`
     : '<div class="tile-value muted">Not available</div>';
   parts.push('<div class="tiles">' +
     `<div class="tile"><div class="tile-label">Gold traces</div><div class="tile-value">${g.edited || 0} edited</div>` +
@@ -381,10 +398,13 @@ function pairView(data, a, b, pair, showUnchanged, order = "catalog") {
   if (movers.length) {
     parts.push(`<h2>Unchanged types whose accuracy moved <span class="count">${movers.length}</span></h2>` +
       '<p class="muted">No training row of these types changed. Their movement comes from the new training run, not from their own rows, so read the gains above against it.</p>' +
-      `<div class="table-wrap"><table><thead><tr><th>Type</th><th>Case</th><th class="num">${esc(a.version)}</th><th class="num">${esc(b.version)}</th><th class="num">Change</th><th class="num">Of</th></tr></thead><tbody>` +
+      `<div class="table-wrap"><table><thead><tr><th>Type</th><th>Case</th><th class="num">${esc(a.version)}</th><th class="num">${esc(b.version)}</th><th class="num">Change</th><th class="num">Of</th><th class="num">Change, pts ± SE</th></tr></thead><tbody>` +
       movers.map((m) => `<tr><td class="mono">${esc(m.t.type)}</td><td>${esc(m.t.name)}</td><td class="num">${m.before[0]}</td>` +
-        `<td class="num">${m.after[0]}</td><td class="num ${m.delta > 0 ? "ok" : "bad"}">${m.delta > 0 ? "+" : ""}${m.delta}</td><td class="num">${m.after[1]}</td></tr>`).join("") +
-      "</tbody></table></div>");
+        `<td class="num">${m.after[0]}</td><td class="num ${m.delta > 0 ? "ok" : "bad"}">${m.delta > 0 ? "+" : ""}${m.delta}</td><td class="num">${m.after[1]}</td>` +
+        `<td class="num">${pairChange(m.before, m.after)}</td></tr>`).join("") +
+      "</tbody></table></div>" +
+      '<p class="muted small">± is one standard error of the change, treating the two runs as independent samples of rows. ' +
+      "A change within about two standard errors could come from which rows the test panel drew.</p>");
   }
 
   parts.push(splitsView(data, [a, b]));
@@ -394,6 +414,8 @@ function pairView(data, a, b, pair, showUnchanged, order = "catalog") {
   const corpus = (v) => `<code>${esc(v.repo_root === "." ? v.corpus_root : `${v.repo_root}/${v.corpus_root}`)}</code>`;
   parts.push("<footer><p>Gold traces: the first training row for each outcome (calls, status, decision, blocked reason) " +
     `of a question type, picked in ${esc(b.version)} and matched by row id in ${esc(a.version)}. ` +
+    `When that row is new in ${esc(b.version)}, the first row of the same outcome that both versions have and that changed ` +
+    "is shown instead, so its edit can be marked; an outcome with no such row is shown as regenerated. " +
     "Edit counts cover every training row except S0 replay. JSON downloads hold corpus rows, one per line; " +
     "Markdown downloads lay the same traces out by question type.</p>" +
     `<p>Corpora: ${corpus(a)} → ${corpus(b)}<br>${gate(a)}${gate(b)}` +
@@ -418,7 +440,7 @@ function versionView(data, v, order = "catalog") {
       return `<article class="qtype" id="${anchor(v.version, type)}"><h3>${esc(type)} <span class="name">${esc(v.names[type] || "")}</span>` +
         `${golds.length > 1 ? expandButtons("type") : ""}</h3>` +
         (text ? `<p class="type-text">${inline(text)}</p>` : "") +
-        (score ? `<p class="meta"><span class="acc">${score[0]} of ${score[1]} correct (${percent(score)})</span></p>` : "") +
+        (score ? `<p class="meta"><span class="acc">${score[0]} of ${score[1]} correct (${percentSE(score)})</span></p>` : "") +
         golds.map((g, i) => `<details class="trace"${i === 0 ? " open" : ""}><summary>${esc(g.outcome)}</summary>` +
           singleView(turnRows(null, v.rows[g.row_id].messages, false), `${v.version} · row ${g.row_id}`) + "</details>").join("") +
         "</article>";

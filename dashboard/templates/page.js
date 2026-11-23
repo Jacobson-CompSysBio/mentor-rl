@@ -35,7 +35,8 @@ function changelogView(data, shown) {
       : '<span class="muted">no gate run</span>';
     const summary = v.summary ? inline(v.summary) : '<span class="muted">no summary yet</span>';
     const change = v.description ? `<details><summary>${summary}</summary><p>${inline(v.description)}</p></details>` : summary;
-    const rates = shown.map((name) => `<td class="num">${v.gate && name in v.gate.metrics ? rate(v.gate.metrics[name]) : "—"}</td>`).join("");
+    const rates = shown.map((name) => `<td class="num">${!(v.gate && name in v.gate.metrics) ? "—"
+      : rate(v.gate.metrics[name]) + (v.gate.rows ? `<br><span class="se">± ${points(stderr(v.gate.metrics[name], v.gate.rows))}</span>` : "")}</td>`).join("");
     return `<tr><td><b>${esc(v.version)}</b>${v.version === data.current ? ' <span class="small muted">current</span>' : ""}</td>` +
       `<td>${change}</td><td>${v.gold.length ? `${v.gold.length} gold traces` : '<span class="muted">not on disk</span>'}</td>` +
       `<td>${gate}</td>${rates}</tr>`;
@@ -60,14 +61,18 @@ function versionsView(data, metric) {
     };
     const items = data.versions.map((v) => {
       const value = v.gate && chosen in v.gate.metrics ? v.gate.metrics[chosen] : null;
+      const rows = value === null ? null : v.gate.rows;
       const tip = value === null ? `${v.version}: ${v.gate ? "this report has no such rate" : "no gate run"}`
-        : `${v.version}: ${rate(value)}\n${verdict(v.gate)} · ${v.gate.run}\n${v.gate.profile || "no profile"} · history ${v.gate.history_policy}`;
-      return { label: v.version, value, tip };
+        : `${v.version}: ${withSE(value, rows)}${rows ? ` of ${number(rows)} rows` : ""}\n${verdict(v.gate)} · ${v.gate.run}\n` +
+          `${v.gate.profile || "no profile"} · history ${v.gate.history_policy}`;
+      return { label: v.version, value, se: value === null ? null : stderr(value, rows), tip };
     });
     html += `<h2>${METRICS[chosen]} by version</h2>` +
       (metrics.length > 1 ? `<p class="controls"><label>Rate ${select("metric", metrics.map((m) => [m, METRICS[m]]), chosen)}</label></p>` : "") +
       columnChart({ items, threshold, label: `${METRICS[chosen]} by version` }) +
-      '<p class="muted small">Each column is the version\'s pinned gate run. Runs do not all compare directly; the table notes where they differ.</p>';
+      '<p class="muted small">Each column is the version\'s pinned gate run. Runs do not all compare directly; the table notes where they differ. ' +
+      "± is one standard error, √(p(1−p)/n), over the run's test rows; over tens of thousands of rows it is a fraction of a point, " +
+      "so the whiskers can be too short to see. It covers which rows the panel drew, not differences between training runs.</p>";
   }
   return html + changelogView(data, metrics);
 }
@@ -130,8 +135,10 @@ function typesView(data, state) {
   if (gated.length) {
     const v = gated.find((x) => x.version === state.version) || gated.find((x) => x.version === data.current) || gated[gated.length - 1];
     const earlier = gated.filter((x) => data.versions.indexOf(x) < data.versions.indexOf(v));
+    // Compare with the nearest earlier evaluated version, else the newest later one.
     const compareTo = state.compare === "none" ? null
-      : gated.find((x) => x.version === state.compare && x !== v) || earlier[earlier.length - 1] || null;
+      : gated.find((x) => x.version === state.compare && x !== v) || earlier[earlier.length - 1] ||
+        gated.filter((x) => x !== v).pop() || null;
     const rowsOf = (x) => x.gate.groups.rows;
     const metrics = Object.keys(METRICS).filter((m) => Object.values(rowsOf(v)).some((r) => m in r.rates));
     const metric = metrics.includes(state.metric) ? state.metric : metrics[0];
@@ -143,14 +150,21 @@ function typesView(data, state) {
       (families[family] = families[family] || []).push(name);
     }
     const valueOf = (x, name) => (x && rowsOf(x)[name] && metric in rowsOf(x)[name].rates ? rowsOf(x)[name].rates[metric] : null);
+    const rowsIn = (x, name) => (x && rowsOf(x)[name] ? rowsOf(x)[name].total : null);
+    const shown = (x, name) => (valueOf(x, name) === null ? "—" : withSE(valueOf(x, name), rowsIn(x, name)));
+    // A change always runs from the older of the two versions to the newer one.
+    const [older, newer] = compareTo && data.versions.indexOf(compareTo) > data.versions.indexOf(v) ? [v, compareTo] : [compareTo, v];
+    const moved = (name) => (valueOf(older, name) === null || valueOf(newer, name) === null ? null
+      : change(valueOf(older, name), rowsIn(older, name), valueOf(newer, name), rowsIn(newer, name)));
     const groups = Object.entries(families).map(([family, members]) => ({
       title: byType ? `${family} ${(data.families[family] || {}).title || ""}` : `${data.stage} question families`,
       rows: members.map((name) => {
-        const value = valueOf(v, name), compare = valueOf(compareTo, name), total = rowsOf(v)[name].total;
+        const value = valueOf(v, name), compare = valueOf(compareTo, name), total = rowsIn(v, name);
         const sublabel = byType ? v.names[name] || "" : (data.families[name] || {}).title || "";
-        const tip = `${name} ${sublabel}\n${v.version}: ${value === null ? "—" : rate(value)}${total ? ` of ${number(total)} rows` : ""}` +
-          (compareTo ? `\n${compareTo.version}: ${compare === null ? "—" : rate(compare)}` : "");
-        return { label: name, sublabel, value, compare, tip };
+        const step = compareTo && moved(name) ? `\n${older.version} → ${newer.version}: ${moved(name)} pts` : "";
+        const tip = `${name} ${sublabel}\n${v.version}: ${shown(v, name)}${total ? ` of ${number(total)} rows` : ""}` +
+          (compareTo ? `\n${compareTo.version}: ${shown(compareTo, name)}${step}` : "");
+        return { label: name, sublabel, value, se: value === null ? null : stderr(value, total), compare, tip, name };
       }),
     }));
     const threshold = metric in v.gate.thresholds
@@ -165,14 +179,17 @@ function typesView(data, state) {
         '<h3 class="sub">Each question type</h3>' : "") +
       barRows({ groups, threshold, series: { value: v.version, compare: compareTo && compareTo.version },
         label: `${METRICS[metric]} by ${v.gate.groups.by}` }) +
+      '<p class="muted small">Whiskers and ± give one standard error, √(p(1−p)/n), over the ' +
+      `${byType ? "type" : "family"}'s test rows. It reflects which rows the panel drew, not how much a retrained model would differ, ` +
+      "and it is 0 at 0% and 100%, which understates the uncertainty of a rate over few rows.</p>" +
       (threshold ? `<p class="muted small">The gate applies its pass mark to the overall rate; per-${byType ? "type" : "family"} rates are diagnostics.</p>` : "") +
       '<details class="table-view"><summary>Show as table</summary><div class="table-wrap"><table>' +
-      `<thead><tr><th>${byType ? "Type" : "Family"}</th><th>Name</th><th class="num">${esc(v.version)}</th>` +
-      (compareTo ? `<th class="num">${esc(compareTo.version)}</th><th class="num">Change</th>` : "") + "</tr></thead><tbody>" +
+      `<thead><tr><th>${byType ? "Type" : "Family"}</th><th>Name</th><th class="num">${esc(v.version)} ± SE</th>` +
+      (compareTo ? `<th class="num">${esc(compareTo.version)} ± SE</th>` +
+        `<th class="num">${esc(older.version)} → ${esc(newer.version)}, pts ± SE</th>` : "") + "</tr></thead><tbody>" +
       groups.flatMap((g) => g.rows).map((r) => `<tr><td class="mono">${esc(r.label)}</td><td>${esc(r.sublabel)}</td>` +
-        `<td class="num">${r.value === null ? "—" : rate(r.value)}</td>` +
-        (compareTo ? `<td class="num">${r.compare === null ? "—" : rate(r.compare)}</td>` +
-          `<td class="num">${r.value === null || r.compare === null ? "—" : `${r.value >= r.compare ? "+" : ""}${(100 * (r.value - r.compare)).toFixed(2)}`}</td>` : "") +
+        `<td class="num">${shown(v, r.name)}</td>` +
+        (compareTo ? `<td class="num">${shown(compareTo, r.name)}</td><td class="num">${moved(r.name) || "—"}</td>` : "") +
         "</tr>").join("") + "</tbody></table></div></details>";
   } else {
     html += '<p class="muted">No version of this stage has a gate run yet, so there are no accuracies to chart.</p>';
@@ -450,8 +467,8 @@ function start() {
 
 if (typeof module !== "undefined") {
   module.exports = {
-    accuracyBasis, anchor, barRows, binRates, blocks, caseBody, catalogView, changelogView, columnChart, diffOps,
-    distributionView, failedCases, histogram,
+    accuracyBasis, anchor, barRows, binRates, blocks, caseBody, catalogView, change, changelogView, columnChart, diffOps,
+    distributionView, failedCases, headline, histogram, stderr, withSE,
     failuresView, fullRow, pairView, pretty, rowsJson, sharedView, slug, sortByAccuracy, sourcesView, splitsView,
     toolText, toolsView, tracesMarkdown, turnRows, typesView, versionView, versionsView, wordDiff,
   };

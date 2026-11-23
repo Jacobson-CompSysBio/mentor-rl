@@ -106,6 +106,13 @@ ins { background: var(--ins-bg); color: var(--ins-text); text-decoration: none; 
 .stage { display: block; text-align: center; padding: 22px 0; border-radius: 10px; border: 1px solid var(--line);
   background: var(--surface); color: var(--accent); font: 600 22px var(--sans); text-decoration: none; }
 .stage.off { color: var(--muted); background: transparent; border-style: dashed; cursor: default; }
+/* The reader's guide on the index, from dashboard/notes/readme.md */
+.readme { max-width: 72ch; margin-top: 40px; scroll-margin-top: 12px; }
+.readme h2 { margin-top: 0; }
+.readme h3 { font-size: 15px; margin: 24px 0 6px; }
+.readme ul { padding-left: 20px; margin: 0; }
+.readme li { margin: 6px 0; }
+.readme p { margin: 0 0 10px; }
 @media (max-width: 720px) {
   .versions { grid-template-columns: 1fr; }
   .versions .arrow { display: none; }
@@ -159,9 +166,14 @@ table.splits tr.changed td { background: var(--warn-bg); }
 .bar-label { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .track { position: relative; height: 24px; border-left: 1px solid var(--axis); border-right: 1px solid var(--grid);
   background-image: linear-gradient(to right, var(--grid) 1px, transparent 1px); background-size: 25% 100%; }
-.fill { position: absolute; left: 0; top: 5px; height: 14px; background: var(--series-1); border-radius: 0 4px 4px 0; }
-.dot { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%;
-  background: var(--series-2); box-shadow: 0 0 0 2px var(--bg); }
+/* Dot plot: a hairline guide per row; the value is a dot with a surface ring on top,
+   and the compare value a half-transparent dot beneath it, so overlaps stay readable */
+.track.points::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--grid); }
+.pt { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; z-index: 3;
+  background: var(--series-1); box-shadow: 0 0 0 2px var(--bg); }
+.chart.bars .bar-row:hover .pt, .chart.bars .bar-row:focus .pt { box-shadow: 0 0 0 2px var(--chip); }
+.dot { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; z-index: 1;
+  background: var(--series-2); opacity: .5; }
 .thr { position: absolute; top: 0; bottom: 0; border-left: 1.5px dashed var(--ink-2); }
 .bar-value { font-size: 12px; text-align: right; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .bar-row.axis { min-height: 18px; }
@@ -170,9 +182,21 @@ table.splits tr.changed td { background: var(--warn-bg); }
 .bar-group-title { font-weight: 600; font-size: 13px; margin: 14px 0 4px; }
 .legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: var(--ink-2); margin-bottom: 6px; }
 .key { display: inline-block; vertical-align: middle; margin-right: 6px; }
-.key.bar { width: 16px; height: 10px; background: var(--series-1); border-radius: 0 3px 3px 0; }
-.key.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--series-2); }
+.key.pt { width: 10px; height: 10px; border-radius: 50%; background: var(--series-1); }
+.key.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--series-2); opacity: .5; }
 .key.thr { width: 0; height: 12px; border-left: 1.5px dashed var(--ink-2); }
+/* Whiskers: plus and minus one standard error, a hairline with end caps in secondary ink */
+.col-err { position: absolute; left: 50%; width: 9px; transform: translateX(-50%); z-index: 1; pointer-events: none;
+  border-top: 1.5px solid var(--ink-2); border-bottom: 1.5px solid var(--ink-2);
+  background: linear-gradient(var(--ink-2), var(--ink-2)) center / 1.5px 100% no-repeat; }
+.bar-err { position: absolute; top: 7px; height: 10px; z-index: 2; pointer-events: none;
+  border-left: 1.5px solid var(--ink-2); border-right: 1.5px solid var(--ink-2);
+  background: linear-gradient(var(--ink-2), var(--ink-2)) center / 100% 1.5px no-repeat; }
+.key.err { width: 14px; height: 9px; border-left: 1.5px solid var(--ink-2); border-right: 1.5px solid var(--ink-2);
+  background: linear-gradient(var(--ink-2), var(--ink-2)) center / 100% 1.5px no-repeat; }
+.se { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.tile-value .se { font-size: 13px; font-weight: 400; }
+.col-se { display: block; text-align: center; font-size: 10px; color: var(--muted); }
 /* Histogram: how many question types fall in each rate bin, on the bars' 0-100% axis */
 h3.sub { margin: 28px 0 6px; }
 .chart.hist .axis-title { margin: 8px 0 10px 44px; font-size: 11px; color: var(--muted); }

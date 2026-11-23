@@ -22,6 +22,10 @@
 <noscript><p class="warn">This page needs JavaScript to open the stages.</p></noscript>
 {% endif %}
 <h1>Curriculum data</h1>
+{% if readme %}
+<p class="lede">Training data for the world-model curriculum, one page per stage.
+New here? Start with <a href="#readme">How to read this dashboard</a>.</p>
+{% endif %}
 
 {% if summary %}
 <section class="note">{{ summary }}</section>
@@ -36,6 +40,9 @@
 {% endif %}
 {% endfor %}
 </nav>
+{% if readme %}
+<section class="readme" id="readme">{{ readme }}</section>
+{% endif %}
 {% if pages %}
 <script type="application/json" id="stage-pages">{{ pages }}</script>
 {% endif %}

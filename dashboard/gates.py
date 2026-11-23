@@ -66,6 +66,8 @@ def gate_info(path: str | None) -> dict | None:
         "answer_key": answer_key,
         "overall": pair(overall),
         "metrics": rates(overall),
+        # The rows each overall rate is over, for its standard error.
+        "rows": total(overall),
         "thresholds": thresholds(gate),
         "types": {trace: pair(metrics) for trace, metrics in types.items()},
         "groups": {"by": "question type" if by_type else "question family",

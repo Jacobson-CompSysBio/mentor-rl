@@ -12,7 +12,7 @@ function share(count, total) {
 
 function rateCell(count, total) {
   const value = share(count, total);
-  return `<td class="num${value < LOW_RATE ? " bad" : ""}" data-tip="${number(count)} of ${number(total)} rows">${rate(value)}</td>`;
+  return `<td class="num${value < LOW_RATE ? " bad" : ""}" data-tip="${number(count)} of ${number(total)} rows · ${withSE(value, total)}">${rate(value)}</td>`;
 }
 
 function failedCases(data, state) {
@@ -88,9 +88,9 @@ function failuresView(data, state) {
     "These are test-panel answers: do not draft training wording from them.</p>";
 
   html += '<div class="tiles"><div class="tile"><div class="tile-label">Structured accuracy</div>' +
-    `<div class="tile-value">${rate(share(f.correct, f.rows))}</div><div class="tile-note">${number(f.correct)} of ${number(f.rows)} rows</div></div>` +
+    `<div class="tile-value">${headline(share(f.correct, f.rows), f.rows)}</div><div class="tile-note">${number(f.correct)} of ${number(f.rows)} rows</div></div>` +
     FIELD_NAMES.map((field) => `<div class="tile"><div class="tile-label">${esc(field)}</div>` +
-      `<div class="tile-value">${rate(share(f.fields[field], f.rows))}</div><div class="tile-note">${number(f.rows - f.fields[field])} rows wrong</div></div>`).join("") + "</div>";
+      `<div class="tile-value">${headline(share(f.fields[field], f.rows), f.rows)}</div><div class="tile-note">${number(f.rows - f.fields[field])} rows wrong</div></div>`).join("") + "</div>";
 
   html += '<h3>Field accuracy by family</h3><div class="table-wrap"><table><thead><tr><th>Family</th><th>Name</th>' +
     '<th class="num">Rows</th><th class="num">Structured</th>' + FIELD_NAMES.map((field) => `<th class="num">${esc(field)}</th>`).join("") +

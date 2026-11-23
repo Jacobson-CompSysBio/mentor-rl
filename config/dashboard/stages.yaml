@@ -95,8 +95,11 @@ stages:
     sample_seed: 0
 
   - stage: S2
-    status: evaluated   # v1 scored 80.58% structured accuracy, report only, 2026-11-12
-    current: v1
+    status: evaluated   # v3 scored 81.38% structured accuracy and failed structured_95_v1, 2026-11-20
+    # v3 scores highest (81.38%), above v1 (80.58%) and v2-nl (70.26%). The page
+    # leads with the best version, so its Compare and Question types tabs open on
+    # v2-nl against v3.
+    current: v3
     versions:
       - version: v1
         corpus_root: data/world_model_v4/corpora/s2_production_v1_8k
@@ -106,6 +109,35 @@ stages:
           20,320 of 25,216 test rows correct (80.58%, report_only_v1).
         # Full evaluation slurm-5902168. Its failures: python -m dashboard.failures --stage S2
         gate_report: data/world_model_v4/eval_runs/s2_v1_120b_test/oss120b-plain-base-tokenizer-lora-r32/slurm-5902168/report/metrics.json
+      - version: v2
+        corpus_root: data/world_model_v4/corpora/s2_production_v2_8k
+        summary: >-
+          Revised traces for the 208 types below 95%, 640 contrastive pairs,
+          and editable types expanded to up to 1,024 rows: 247,136 S2 training
+          rows. Protected types and the held-out panel are unchanged.
+        # Training slurm-5936188 failed at its first update (2026-11-17). Its
+        # repaired retry (5937654-5937669) was cancelled for v2-nl; v2 is untrained.
+        gate_report: null
+      - version: v2-nl
+        corpus_root: data/world_model_v4/corpora/s2_production_v2_nl_8k
+        summary: >-
+          v2 with the revised types' reasoning rendered as deterministic English
+          (151,904 rows). Every other part of every row, and all protected and
+          replay rows, is byte-identical to v2.
+        # Repaired trainer, training slurm-5944721 (1,679 updates). Evaluation
+        # slurm-5944750 failed the 95% gate and exited 1 after writing its report.
+        gate_report: data/world_model_v4/eval_runs/s2_v2_nl_retry1_gate95_120b_test/oss120b-plain-base-tokenizer-lora-r32/slurm-5944750/report/metrics.json
+      - version: v3
+        corpus_root: data/world_model_v4/corpora/s2_production_v3_8k
+        summary: >-
+          v1's rows and quotas, without v2's added rows and contrastive pairs,
+          with the reasoning of all 394 types rewritten as short, row-specific
+          traces. Trained as slurm-5954302; 20,522 of 25,216 test rows correct
+          (81.38%).
+        # Repaired trainer and generation alarm, training slurm-5954302 (1,371
+        # updates). Evaluation slurm-5954314 failed the 95% gate and exited 1
+        # after writing its report.
+        gate_report: data/world_model_v4/eval_runs/s2_v3_120b_test/oss120b-plain-base-tokenizer-lora-r32/slurm-5954314/report/metrics.json
     # The S2 code and documents are on s2-dashboard, in the main checkout.
     # Each family has its own contract (manifest.json contract_routes).
     contract:

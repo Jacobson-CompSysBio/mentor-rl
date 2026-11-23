@@ -66,6 +66,22 @@ def test_compare_asks_for_older_rows_that_are_not_gold_there(tmp_path):
     assert needed == {"b"}
 
 
+def test_compare_pairs_a_shared_row_when_the_newer_gold_row_is_new(tmp_path):
+    # v2's first row for this outcome (n) is new, but v2 also has the edited
+    # row b, which v1 has too: the pair shows b, so its words can be marked.
+    old = version(tmp_path / "v1", [row("b", "old words")])
+    new = version(tmp_path / "v2", [row("n", "added"), row("b", "new words")])
+    record, needed = run(old, new)
+    assert [(t["state"], t["old"], t["new"]) for t in record["traces"]] == [("edited", "b", "b")]
+    assert needed == set()
+    # With no shared row of that outcome, the new row is still shown as regenerated.
+    record, _ = run(version(tmp_path / "v3", [row("c", "old")]), version(tmp_path / "v4", [row("n", "added")]))
+    assert [(t["state"], t["old"], t["new"]) for t in record["traces"]] == [("regenerated", "c", "n")]
+    # An unchanged shared row is not used: it would hide that the outcome was regenerated.
+    record, _ = run(version(tmp_path / "v5", [row("s", "same")]), version(tmp_path / "v6", [row("n", "added"), row("s", "same")]))
+    assert [(t["state"], t["old"], t["new"]) for t in record["traces"]] == [("regenerated", "s", "n")]
+
+
 def test_single_file_corpus_and_fact_kind_names(tmp_path):
     # S0 has no component folders, and names its types by fact kind and input variant.
     root = tmp_path / "s0"

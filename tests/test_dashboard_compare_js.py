@@ -83,7 +83,31 @@ const columns = c.columnChart({ label: "x", threshold: { value: 0.95, label: "ga
 assert.ok(columns.includes("no data") && columns.includes("height:90%") && columns.includes("bottom:95%"));
 const bars = c.barRows({ label: "x", threshold: null, series: { value: "v2", compare: "v1" },
   groups: [{ title: "S1.1", rows: [{ label: "S1.1.1", sublabel: "direct", value: 0.5, compare: 0.25, tip: "t" }] }] });
-assert.ok(bars.includes("width:50%") && bars.includes('class="dot" style="left:25%"') && bars.includes('class="key dot"'));
+assert.ok(bars.includes('class="pt" style="left:50%"') && bars.includes('class="dot" style="left:25%"') && bars.includes('class="key dot"'));
+// The compare dot is drawn before (beneath) the value's whisker and dot.
+const marked = c.barRows({ label: "x", threshold: null, series: { value: "v2", compare: "v1" },
+  groups: [{ title: "S1.1", rows: [{ label: "S1.1.1", value: 0.5, se: 0.0625, compare: 0.5, tip: "t" }] }] });
+assert.ok(marked.indexOf('class="dot"') < marked.indexOf('class="bar-err"') && marked.indexOf('class="bar-err"') < marked.indexOf('class="pt"'));
+assert.ok(!marked.includes('class="fill"'));
+// Headline rates carry their standard error.
+assert.strictEqual(c.headline(0.5, 64), '50.00% <span class="se">± 6.25</span>');
+assert.ok(c.columnChart({ label: "x", threshold: null, items: [{ label: "v1", value: 0.8, se: 0.0025, tip: "t" }] })
+  .includes('80.00%<span class="col-se">± 0.25</span>'));
+
+// Standard errors: sqrt(p(1-p)/n), shown in points beside a rate, and for a change between two runs.
+assert.ok(Math.abs(c.stderr(0.7026, 25216) - 0.002879) < 1e-5);
+assert.strictEqual(c.stderr(1, 64), 0);
+assert.strictEqual(c.stderr(0.5, null), null);
+assert.strictEqual(c.withSE(0.5, 64), "50.00% ± 6.25");
+assert.strictEqual(c.withSE(0.5, undefined), "50.00%");
+assert.strictEqual(c.change(0.8058, 25216, 0.7026, 25216), "−10.32 ± 0.38");
+assert.strictEqual(c.change(0.5, 64, 0.75, 64), "+25.00 ± 8.27");
+// Whiskers: value ± se, kept inside the axis; none for a rate with no standard error.
+const whiskered = c.columnChart({ label: "x", threshold: null, items: [{ label: "v1", value: 0.9, se: 0.2, tip: "t" }, { label: "v2", value: 1, se: 0, tip: "t" }] });
+assert.ok(whiskered.includes('class="col-err" style="bottom:70%;height:30') && (whiskered.match(/col-err/g) || []).length === 1);
+const barsSE = c.barRows({ label: "x", threshold: null, series: { value: "v2" },
+  groups: [{ title: "S1.1", rows: [{ label: "S1.1.1", value: 0.5, se: 0.0625, tip: "t" }] }] });
+assert.ok(barsSE.includes('class="bar-err" style="left:43.75%;width:12.5%"') && barsSE.includes('class="key err"'));
 
 // Histogram bins hold their lower edge; the last also holds 100%.
 const binned = c.binRates([{ name: "a", value: 0 }, { name: "b", value: 0.95 }, { name: "c", value: 1 },
