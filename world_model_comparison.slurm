@@ -69,6 +69,7 @@ if [[ "${CONTRACT_ONLY:-0}" == 1 ]]; then
   exec "${COMPARISON_PYTHON}" scripts/train_sft_s0_zero3.py "${args[@]}"
 fi
 [[ -n "${SLURM_JOB_ID:-}" && -n "${SLURM_NTASKS:-}" ]] || die "Training requires a Slurm allocation."
+source scripts/check_comparison_nodes.sh
 module load PrgEnv-gnu/8.6.0 rocm/6.3.1 craype-accel-amd-gfx90a gcc/12.2.0
 export ROCM_PATH=/opt/rocm-6.3.1 ROCM_HOME=/opt/rocm-6.3.1 PYTORCH_ROCM_ARCH=gfx90a
 export HSA_XNACK=0 DS_ACCELERATOR=cuda

@@ -24,6 +24,7 @@
 #SBATCH -e logs/%x-%j.err
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:?}"
+source scripts/check_comparison_nodes.sh
 if [[ -f .env ]]; then
   set -a
   source .env

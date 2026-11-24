@@ -15,6 +15,7 @@
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:?}"
 [[ -f snapshot_identity.json ]] || { echo "Submit from the frozen TP184 snapshot" >&2; exit 2; }
+source scripts/check_comparison_nodes.sh
 export METHOD_ID="${METHOD_ID:?}" MATRIX_SHA256="${MATRIX_SHA256:?}"
 export SNAPSHOT_IDENTITY_SHA256="${SNAPSHOT_IDENTITY_SHA256:?}"
 export NATIVE_OUTPUT_ROOT="${NATIVE_OUTPUT_ROOT:?}"

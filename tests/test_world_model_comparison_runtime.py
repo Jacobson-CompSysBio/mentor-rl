@@ -15,6 +15,37 @@ from scripts.world_model_comparison_runtime import configure_miopen_environment,
 
 
 class ComparisonRuntimeTests(unittest.TestCase):
+    def test_home_access_failure_stops_before_training_and_success_is_job_scoped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            srun = root / "srun"
+            calls = root / "calls"
+            srun.write_text('#!/bin/bash\nprintf "%s\\n" "$*" >> "$CALLS"\nexit "${PROBE_EXIT:-0}"\n')
+            srun.chmod(0o700)
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", CALLS=str(calls),
+                       SLURM_JOB_ID="100", SLURM_JOB_NUM_NODES="184", SLURM_NNODES="184")
+            env.pop("COMPARISON_NODE_PREFLIGHT_JOB", None)
+            script = ROOT / "scripts/check_comparison_nodes.sh"
+            command = f'source "{script}"; source "{script}"; echo trainer-started'
+            failed = subprocess.run(["bash", "-c", command], env=dict(env, PROBE_EXIT="73"),
+                                    capture_output=True, text=True)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertNotIn("trainer-started", failed.stdout)
+            self.assertIn("stopping before model initialization", failed.stderr)
+            calls.unlink()
+            passed = subprocess.run(["bash", "-c", command], env=env, capture_output=True, text=True)
+            self.assertEqual(passed.returncode, 0, passed.stderr)
+            self.assertIn("trainer-started", passed.stdout)
+            self.assertEqual(len(calls.read_text().splitlines()), 1)
+            self.assertIn("--nodes=184", calls.read_text())
+            self.assertIn("--ntasks-per-node=1", calls.read_text())
+            self.assertIn("/usr/bin/timeout -k 5s 30s", calls.read_text())
+            passed = subprocess.run(["bash", "-c", command],
+                                    env=dict(env, COMPARISON_NODE_PREFLIGHT_JOB="99"),
+                                    capture_output=True, text=True)
+            self.assertEqual(passed.returncode, 0, passed.stderr)
+            self.assertEqual(len(calls.read_text().splitlines()), 2)
+
     def test_abandoned_extension_lock_is_not_reused_or_removed(self):
         with tempfile.TemporaryDirectory() as directory:
             legacy = Path(directory) / "legacy/cpu_adam"

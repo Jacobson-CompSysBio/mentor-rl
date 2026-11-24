@@ -13,6 +13,7 @@
 #SBATCH -e logs/%x-%j.err
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:?}"
+source scripts/check_comparison_nodes.sh
 module load PrgEnv-gnu/8.6.0 rocm/6.3.1 craype-accel-amd-gfx90a gcc/12.2.0
 export COMPARISON_PYTHON=/lustre/orion/syb111/proj-shared/Personal/krusepi/environments/mentor-hf-moe/bin/python
 export ROCM_PATH=/opt/rocm-6.3.1 ROCM_HOME=/opt/rocm-6.3.1 PYTORCH_ROCM_ARCH=gfx90a
