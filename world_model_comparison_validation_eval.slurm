@@ -1,0 +1,121 @@
+#!/bin/bash
+# Score one comparison export on a validation or gated test panel in a single
+# allocation. Each replica (NODES_PER_REPLICA nodes, 8 ranks per node) runs as
+# its own concurrent srun step on a slice of the panel; the complete panel is
+# scored after every step exits. Unlike the pipeline's evaluate/merge actions,
+# a passing gate here does not submit another evaluation or training stage.
+# TRAINING_DIR resolves the completed run's validation-selected export at job
+# start, allowing evaluation to be queued with afterok:TRAIN_JOB. For sealed
+# tests set SPLIT=test, EVALUATED_STAGE, and the current checkpoint stage's
+# VALIDATION_REPORT; its export-bound gate is checked before starting replicas.
+#
+# GPT-OSS (one node per replica, the production plan's 64 replicas):
+#   sbatch -N64 -t 2:00:00 --job-name=cmp_oss120b-s0-full_validation \
+#     --export=ALL,METHOD_ID=oss120b-s0-full,EXPORT_DIR=/abs/export,OUTPUT_DIR=/abs/validation-s0 \
+#     world_model_comparison_validation_eval.slurm
+# Inkling uses NODES_PER_REPLICA=16.
+#SBATCH -A SYB114
+#SBATCH -p batch
+#SBATCH -C nvme
+#SBATCH --ntasks-per-node=8
+#SBATCH --gpus-per-node=8
+#SBATCH --cpus-per-task=7
+#SBATCH -o logs/%x-%j.out
+#SBATCH -e logs/%x-%j.err
+set -euo pipefail
+cd "${SLURM_SUBMIT_DIR:?}"
+if [[ -f .env ]]; then
+  set -a
+  source .env
+  set +a
+fi
+module load PrgEnv-gnu/8.6.0 rocm/6.3.1 craype-accel-amd-gfx90a gcc/12.2.0
+export COMPARISON_PYTHON=/lustre/orion/syb111/proj-shared/Personal/krusepi/environments/mentor-hf-moe/bin/python
+export ROCM_PATH=/opt/rocm-6.3.1 ROCM_HOME=/opt/rocm-6.3.1 PYTORCH_ROCM_ARCH=gfx90a
+export HSA_XNACK=0 DS_ACCELERATOR=cuda
+export AWS_OFI_RCCL_ROOT=/lustre/orion/syb111/proj-shared/Personal/krusepi/packages/aws-ofi-rccl
+export LD_LIBRARY_PATH="${AWS_OFI_RCCL_ROOT}/lib:${ROCM_PATH}/lib:${LD_LIBRARY_PATH:-}"
+export FI_PROVIDER=cxi FI_MR_CACHE_MONITOR=kdreg2 FI_CXI_DEFAULT_CQ_SIZE=131072 FI_CXI_DEFAULT_TX_SIZE=2048 FI_CXI_RX_MATCH_MODE=hybrid
+export NCCL_NET_GDR_LEVEL=3 NCCL_CROSS_NIC=1 NCCL_OFI_USE_NICLIST=hsn0
+export NCCL_SOCKET_IFNAME=hsn0 GLOO_SOCKET_IFNAME=hsn0 NCCL_SOCKET_FAMILY=AF_INET GLOO_SOCKET_FAMILY=AF_INET
+export NCCL_DEBUG=WARN TORCH_NCCL_ASYNC_ERROR_HANDLING=1
+export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-7}" MAX_JOBS=1
+export TORCH_EXTENSIONS_DIR="/mnt/bb/${USER}/mentor-zero3-extensions"
+export PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARALLELISM=false
+export WANDB_MODE=disabled
+unset USE_TORCH USE_TF USE_FLAX RANK WORLD_SIZE LOCAL_RANK WANDB_SERVICE WANDB_SERVICE_TRANSPORT
+ulimit -c 0
+
+stage="${STAGE:-s0}"
+split="${SPLIT:-validation}"
+evaluated_stage="${EVALUATED_STAGE:-${stage}}"
+case "${stage}:${evaluated_stage}:${split}" in
+  s[012]:s[012]:validation|s[012]:s[012]:test) ;;
+  *) echo "Expected supported STAGE, EVALUATED_STAGE, and SPLIT" >&2; exit 2 ;;
+esac
+# Resolve only metadata here. Each inference replica subsequently verifies the
+# complete export inventory and hashes before constructing its model.
+EXPORT_DIR="$("${COMPARISON_PYTHON}" - "${TRAINING_DIR:-}" "${EXPORT_DIR:-}" \
+  "${stage}" "${METHOD_ID:?}" "${split}" "${VALIDATION_REPORT:-}" <<'PY'
+import json
+from pathlib import Path
+import sys
+from scripts.world_model_comparison_pipeline import completed_training_export
+from scripts.world_model_comparison_handoff import _validate_gate
+from scripts.world_model_s0_comparison import file_sha256
+
+training, explicit, stage, method, split, report = sys.argv[1:]
+if training:
+    export = completed_training_export(training, stage, method)
+    if explicit and Path(explicit).resolve() != export:
+        raise ValueError("Explicit export differs from the completed run's selected checkpoint")
+elif explicit:
+    export = Path(explicit).resolve()
+else:
+    raise ValueError("Set TRAINING_DIR or EXPORT_DIR")
+if split == "test":
+    if not report:
+        raise ValueError("Sealed test evaluation requires VALIDATION_REPORT")
+    receipt = export / "comparison_export.json"
+    identity = json.loads(receipt.read_text())
+    if identity.get("stage") != stage or identity.get("method_id") != method:
+        raise ValueError("Test export differs from the requested checkpoint stage or method")
+    _validate_gate(Path(report), identity, file_sha256(receipt))
+print(export)
+PY
+)"
+per_replica="${NODES_PER_REPLICA:-1}"
+mapfile -t nodes < <(scontrol show hostnames "${SLURM_JOB_NODELIST}")
+(( ${#nodes[@]} % per_replica == 0 )) || { echo "Node count must be a multiple of NODES_PER_REPLICA" >&2; exit 2; }
+replicas=$(( ${#nodes[@]} / per_replica ))
+arguments=(--config "config/world_model_${stage}_model_comparison.json" --method-id "${METHOD_ID:?}"
+           --export-dir "${EXPORT_DIR}" --evaluated-stage "${evaluated_stage}" --split "${split}"
+           --output-dir "${OUTPUT_DIR:?}" --replicas "${replicas}")
+[[ "${split}" != test ]] || arguments+=(--validation-report "${VALIDATION_REPORT}")
+mkdir -p "${OUTPUT_DIR}"
+
+# One concurrent step per replica. Each step rendezvouses on its own first
+# node and port; a failed step ends only that replica (KillOnBadExit is per step).
+pids=()
+for (( replica = 0; replica < replicas; replica++ )); do
+  slice=("${nodes[@]:$(( replica * per_replica )):${per_replica}}")
+  log="logs/${SLURM_JOB_NAME}-${SLURM_JOB_ID}-replica-$(printf %04d "${replica}").log"
+  MASTER_ADDR="${slice[0]}" MASTER_PORT="$(( 20000 + (SLURM_JOB_ID % 200) * 100 + replica ))" \
+    srun --exclusive --kill-on-bad-exit=1 --nodes="${per_replica}" --ntasks="$(( 8 * per_replica ))" \
+      --ntasks-per-node=8 --gpus-per-node=8 --cpus-per-task="${SLURM_CPUS_PER_TASK:-7}" \
+      --nodelist="$(IFS=,; echo "${slice[*]}")" --cpu-bind=cores --gpu-bind=none --accel-bind=none \
+      "${COMPARISON_PYTHON}" scripts/world_model_comparison_runtime.py -- \
+      "${COMPARISON_PYTHON}" scripts/run_world_model_comparison_eval.py "${arguments[@]}" \
+      --replica "${replica}" --run-seconds 5400 > "${log}" 2>&1 &
+  pids+=($!)
+done
+failed=0
+for replica in "${!pids[@]}"; do
+  wait "${pids[$replica]}" || { echo "Replica ${replica} exited with status $?" >&2; failed=1; }
+done
+
+# Scores the panel when every shard is complete; otherwise merge_status.json
+# lists the replicas to rerun (completed rows resume from their shards).
+"${COMPARISON_PYTHON}" scripts/run_world_model_comparison_eval.py "${arguments[@]}" --merge
+cat "${OUTPUT_DIR}/merge_status.json"
+exit "${failed}"
