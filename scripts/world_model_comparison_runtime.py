@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Give each process its own MIOpen database and kernel cache.
+"""Isolate comparison runtime caches from other jobs and interrupted builds.
 
 MIOpen's user database rewrites a fixed temporary filename. Sharing that path
 across ranks can abort a job during convolution autotuning. Configure these
 paths before importing the GPU stack or executing a child training process.
+PyTorch extension builds share a cache within each node's current job step.
+An interrupted job's FileBaton lock must never block a later allocation.
 """
 
 from __future__ import annotations
@@ -60,7 +62,7 @@ def configure_training_environment(model, *, environ=None, node_root=None):
     The allocator limit changes storage reuse, not tensor math or batch sizes.
     """
     env = os.environ if environ is None else environ
-    runtime = configure_miopen_environment(environ=env, node_root=node_root)
+    runtime = configure_runtime_environment(environ=env, node_root=node_root)
     if model == "inkling":
         # Remove a competing alias so the qualified setting is unambiguous.
         env.pop("PYTORCH_ALLOC_CONF", None)
@@ -69,15 +71,34 @@ def configure_training_environment(model, *, environ=None, node_root=None):
     return runtime
 
 
+def configure_runtime_environment(*, environ=None, node_root=None):
+    """Keep MIOpen per rank and extension builds per node/job/step/attempt.
+
+    FileBaton does not detect abandoned locks. Do not reuse or remove locks in
+    the old node-wide extension cache: another job may still own that build.
+    Local ranks share the new directory so CPU Adam compiles once per node.
+    """
+    env = os.environ if environ is None else environ
+    runtime = configure_miopen_environment(environ=env, node_root=node_root)
+    rank_root = Path(runtime["MIOPEN_USER_DB_PATH"]).parent
+    root = rank_root.parent
+    attempt = _component(env.get("SLURM_RESTART_COUNT", "0"), "restart")
+    extension = root / f"attempt-{attempt}" / "torch-extensions"
+    extension.mkdir(parents=True, exist_ok=True, mode=0o700)
+    env["TORCH_EXTENSIONS_DIR"] = str(extension)
+    runtime["TORCH_EXTENSIONS_DIR"] = str(extension)
+    return runtime
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", nargs=argparse.REMAINDER,
-                        help="Command to execute after -- with isolated MIOpen paths.")
+                        help="Command to execute after -- with isolated runtime caches.")
     args = parser.parse_args()
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
         parser.error("Supply a command after --")
-    configure_miopen_environment()
+    configure_runtime_environment()
     os.execvp(command[0], command)
 
 

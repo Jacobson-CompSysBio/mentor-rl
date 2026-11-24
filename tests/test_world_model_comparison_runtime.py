@@ -11,10 +11,36 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from scripts.world_model_comparison_runtime import configure_miopen_environment
+from scripts.world_model_comparison_runtime import configure_miopen_environment, configure_runtime_environment
 
 
 class ComparisonRuntimeTests(unittest.TestCase):
+    def test_abandoned_extension_lock_is_not_reused_or_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            legacy = Path(directory) / "legacy/cpu_adam"
+            legacy.mkdir(parents=True)
+            lock = legacy / "lock"
+            lock.touch()
+            observed = set()
+            for job, step, restart in (("100", "0", "0"), ("100", "1", "0"),
+                                       ("101", "0", "0"), ("100", "0", "1")):
+                local_paths = set()
+                for rank in range(8):
+                    env = {"SLURM_JOB_ID": job, "SLURM_STEP_ID": step,
+                           "SLURM_RESTART_COUNT": restart, "SLURM_PROCID": str(rank),
+                           "USER": "tester", "TORCH_EXTENSIONS_DIR": str(legacy.parent)}
+                    paths = configure_runtime_environment(environ=env, node_root=directory)
+                    extension = paths["TORCH_EXTENSIONS_DIR"]
+                    self.assertEqual(env["TORCH_EXTENSIONS_DIR"], extension)
+                    self.assertTrue(Path(extension).is_dir())
+                    self.assertNotEqual(extension, str(legacy.parent))
+                    self.assertEqual(paths, configure_runtime_environment(environ=env, node_root=directory))
+                    local_paths.add(extension)
+                self.assertEqual(len(local_paths), 1)
+                self.assertFalse(observed & local_paths)
+                observed.update(local_paths)
+            self.assertTrue(lock.exists())
+
     def test_inkling_allocator_is_set_before_torch_and_other_models_keep_their_settings(self):
         env = {key: value for key, value in os.environ.items()
                if not key.startswith("SLURM_") and key not in {"RANK", "WORLD_SIZE", "LOCAL_RANK"}}
@@ -74,10 +100,10 @@ print(json.dumps({'torch_imported': 'torch' in sys.modules,
         env = {key: value for key, value in os.environ.items()
                if not key.startswith("SLURM_") and key not in {"RANK", "WORLD_SIZE", "LOCAL_RANK"}}
         env.update(HOME="/original/home", MIOPEN_USER_DB_PATH="/old/shared/path",
-                   MIOPEN_CUSTOM_CACHE_DIR="/old/shared/path")
+                   MIOPEN_CUSTOM_CACHE_DIR="/old/shared/path", TORCH_EXTENSIONS_DIR="/old/extensions")
         program = ("import json,os,pathlib,sys; print(json.dumps({'torch_imported':'torch' in sys.modules,"
                    "'home':os.environ['HOME'],'args':sys.argv[1:],'paths':"
-                   "{k:os.environ[k] for k in ('MIOPEN_USER_DB_PATH','MIOPEN_CUSTOM_CACHE_DIR')}}))")
+                   "{k:os.environ[k] for k in ('MIOPEN_USER_DB_PATH','MIOPEN_CUSTOM_CACHE_DIR','TORCH_EXTENSIONS_DIR')}}))")
         result = subprocess.run([sys.executable, str(ROOT / "scripts/world_model_comparison_runtime.py"),
                                  "--", sys.executable, "-c", program, "argument with spaces", "literal-$value"],
                                 env=env, check=True, capture_output=True, text=True)
