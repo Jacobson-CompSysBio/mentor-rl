@@ -53,6 +53,7 @@ else
   [[ -z "${PARENT_EXPORT}${PARENT_VALIDATION_REPORT}" ]] || die "S0 and tiny smoke runs do not take a curriculum parent."
 fi
 export PILOT_UPDATES="${PILOT_UPDATES:-2}"
+export QUALIFY_LONGEST_BATCH="${QUALIFY_LONGEST_BATCH:-0}"
 [[ "${PILOT_UPDATES}" =~ ^[1-9][0-9]*$ ]] || die "PILOT_UPDATES must be positive."
 export PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 export TOKENIZERS_PARALLELISM=false
@@ -106,6 +107,7 @@ srun --kill-on-bad-exit=1 --cpu-bind=cores --gpu-bind=none --accel-bind=none bas
         --method-id "${METHOD_ID}" --output-dir "${OUTPUT_DIR}")
   [[ "${MODE}" != smoke ]] || args+=(--tiny-model --max-updates 2)
   [[ "${MODE}" != pilot ]] || args+=(--max-updates "${PILOT_UPDATES}")
+  [[ "${QUALIFY_LONGEST_BATCH}" != 1 ]] || args+=(--qualify-longest-batch)
   [[ -z "${PARENT_EXPORT}" ]] || args+=(--parent-export "${PARENT_EXPORT}" --parent-validation-report "${PARENT_VALIDATION_REPORT}")
   [[ -z "${RESUME_CHECKPOINT}" ]] || args+=(--resume-from-checkpoint "${RESUME_CHECKPOINT}")
   [[ "${EXPORT_ONLY}" != 1 ]] || args+=(--export-only)

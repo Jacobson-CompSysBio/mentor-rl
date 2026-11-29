@@ -415,13 +415,14 @@ def configure_fine_tuning(model, arm: dict):
     return model
 
 
-def enable_activation_checkpointing(model):
-    """Use ZeRO-3-compatible recomputation and check discrete routing choices.
+def enable_activation_checkpointing(model, *, policy="reentrant_with_routing_check_v1", tp_group=None):
+    """Use ZeRO-3-compatible reentrant recomputation with checked or replayed routes.
 
     Nonreentrant selective checkpointing retains references to full parameters
     which ZeRO-3 subsequently partitions. Reentrant checkpointing records the
-    backward graph after regathering. The router check rejects changed top-k
-    choices instead of silently differentiating a different routed graph.
+    backward graph after regathering. GPT-OSS can replay top-k operation outputs
+    below autograd; the legacy policy rejects changed choices. Neither policy
+    silently differentiates a different routed graph.
     """
     import torch
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": True})
@@ -430,6 +431,20 @@ def enable_activation_checkpointing(model):
     if model.config.model_type == "inkling_mm_model":
         from scripts.inkling_training_memory import install_inkling_activation_offload
         model._inkling_memory_policy = install_inkling_activation_offload(model)
+
+    if policy == "reentrant_with_routing_replay_v2":
+        from functools import partial
+        from scripts.s2_moe_checkpointing import reentrant_routing_checkpoint
+        if model.config.model_type != "gpt_oss":
+            raise ValueError("Reentrant top-k replay is qualified only for GPT-OSS")
+        model._routing_replay_statistics = {}
+        model._set_gradient_checkpointing(enable=True, gradient_checkpointing_func=partial(
+            reentrant_routing_checkpoint, tp_group=tp_group,
+            statistics=model._routing_replay_statistics,
+        ))
+        return []
+    if policy != "reentrant_with_routing_check_v1":
+        raise ValueError(f"Unsupported activation checkpointing policy: {policy}")
 
     def check_routing(module, inputs, outputs):
         if not module.training:

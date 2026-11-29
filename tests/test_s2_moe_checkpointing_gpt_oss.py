@@ -4,9 +4,11 @@ from __future__ import annotations
 from copy import deepcopy
 
 import torch
+import pytest
 from transformers import GptOssConfig, GptOssForCausalLM
 
 from scripts.s2_moe_checkpointing import gradient_checkpointing_kwargs
+from scripts.world_model_s0_zero3 import enable_activation_checkpointing
 
 
 TINY_CONFIG = {
@@ -28,7 +30,9 @@ TINY_CONFIG = {
 SEQUENCE_LENGTHS = (13, 19)
 
 
-def test_full_decoder_replay_matches_logits_loss_and_every_parameter_gradient():
+@pytest.mark.parametrize("policy", ["selective", "reentrant_with_routing_replay_v2"])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_full_decoder_replay_matches_logits_loss_and_every_parameter_gradient(policy, dtype):
     """Exercise native router/expert code and HF's checkpoint context hookup.
 
     This is a CPU autograd integration check. It does not validate native
@@ -41,11 +45,14 @@ def test_full_decoder_replay_matches_logits_loss_and_every_parameter_gradient():
             torch.manual_seed(5129)
             config = GptOssConfig(**TINY_CONFIG)
             config._attn_implementation = "eager"
-            reference = GptOssForCausalLM(config).to(device="cpu", dtype=torch.float32).train()
+            reference = GptOssForCausalLM(config).to(device="cpu", dtype=dtype).train()
             repaired = deepcopy(reference)
-            repaired.gradient_checkpointing_enable(
-                gradient_checkpointing_kwargs=gradient_checkpointing_kwargs()
-            )
+            if policy == "selective":
+                repaired.gradient_checkpointing_enable(
+                    gradient_checkpointing_kwargs=gradient_checkpointing_kwargs()
+                )
+            else:
+                enable_activation_checkpointing(repaired, policy=policy)
             assert repaired.is_gradient_checkpointing
             for sequence_length in SEQUENCE_LENGTHS:
                 reference.zero_grad(set_to_none=True)
@@ -74,7 +81,9 @@ def test_full_decoder_replay_matches_logits_loss_and_every_parameter_gradient():
                     assert plain_parameter.grad is not None, name
                     assert checked_parameter.grad is not None, name
                     torch.testing.assert_close(
-                        checked_parameter.grad, plain_parameter.grad, rtol=0, atol=0, msg=name
+                        checked_parameter.grad, plain_parameter.grad,
+                        rtol=0 if dtype == torch.float32 else .03,
+                        atol=0 if dtype == torch.float32 else .001, msg=name
                     )
                     if ".mlp.router." in name:
                         router_gradients.append(name)

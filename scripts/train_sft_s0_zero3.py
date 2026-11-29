@@ -51,6 +51,8 @@ def parse_args():
                         help="Override tensor parallelism for tiny qualification only.")
     parser.add_argument("--cpu-smoke", action="store_true", help="Exercise ZeRO-3 on CPU; requires --tiny-model.")
     parser.add_argument("--max-updates", type=int)
+    parser.add_argument("--qualify-longest-batch", action="store_true",
+                        help="Local-only native qualification: use the longest training rows for update two.")
     parser.add_argument("--run-seconds", type=int,
                         help="Checkpoint at an optimizer boundary after this wall-clock budget.")
     parser.add_argument("--alarm-every-updates", type=int,
@@ -67,6 +69,10 @@ def parse_args():
         parser.error("--cache-workers must be positive and is only used with --prepare-only")
     if args.max_updates is not None and args.max_updates < 1:
         parser.error("--max-updates must be positive")
+    if args.qualify_longest_batch and (
+            os.environ.get("WANDB_MODE") != "disabled" or args.max_updates is None
+            or args.alarm_root or args.tiny_model):
+        parser.error("Longest-batch qualification requires disabled W&B, bounded native updates, and no alarms")
     if args.run_seconds is not None and args.run_seconds < 1:
         parser.error("--run-seconds must be positive")
     if ((args.alarm_root is None) != (args.alarm_every_updates is None)
@@ -95,7 +101,7 @@ def parse_args():
 def code_identity():
     names = [
         "scripts/train_sft_s0_zero3.py", "scripts/world_model_s0_zero3.py",
-        "scripts/s0_zero3_experts.py",
+        "scripts/s0_zero3_experts.py", "scripts/s2_moe_checkpointing.py",
         "scripts/world_model_s0_comparison.py",
         "runtime/world_model_training.py", "runtime/world_model/contract.py",
         "runtime/world_model_loss_metrics.py",
@@ -217,9 +223,37 @@ def save_checkpoint(engine, output, state, rank):
         torch.distributed.barrier()
         if rank == 0:
             write_json(checkpoint / "comparison_state.json", state)
-            (checkpoint / "CHECKPOINT_COMPLETE").write_text("complete\n")
+            marker = checkpoint / "CHECKPOINT_COMPLETE.tmp"
+            marker.write_text("complete\n")
+            marker.replace(checkpoint / "CHECKPOINT_COMPLETE")
         torch.distributed.barrier()
     return tag
+
+
+def prune_recovery_checkpoints(output, state, keep):
+    """Retain recent complete recovery states and the validation-selected state.
+
+    The caller synchronizes all ranks after a successful save. Incomplete
+    writes are never candidates for retention pruning.
+    """
+    complete = sorted(path for path in output.glob("checkpoint-step-*")
+                      if (path / "CHECKPOINT_COMPLETE").is_file())
+    retained = {path.name for path in complete[-keep:]} | {state.get("best_tag")}
+    for path in complete:
+        if path.name not in retained:
+            shutil.rmtree(path)
+
+
+def recovery_checkpoint_policy(settings):
+    policy = settings.get("recovery_checkpoint", {})
+    if not policy:
+        return None
+    if (set(policy) != {"interval_seconds", "keep", "save_first_update"}
+            or type(policy["interval_seconds"]) is not int or policy["interval_seconds"] < 1
+            or type(policy["keep"]) is not int or policy["keep"] < 2
+            or type(policy["save_first_update"]) is not bool):
+        raise ValueError("Recovery checkpoints require a positive interval, at least two states, and a boolean first-update policy")
+    return policy
 
 
 def main():
@@ -244,6 +278,9 @@ def main():
             print(prepare_cache(matrix, baseline, name, workers=args.cache_workers), flush=True)
         return
     arm = select_arm(matrix, args.method_id)
+    recovery_policy = recovery_checkpoint_policy(matrix["shared_settings"])
+    checkpointing_policy = matrix["shared_settings"].get("activation_checkpointing_overrides", {}).get(
+        arm["model"], matrix["shared_settings"]["activation_checkpointing"])
     stage = matrix.get("stage", "s0")
     if args.describe:
         world = arm["proposed_topology"]["dp"] * arm["proposed_topology"]["tp"]
@@ -312,6 +349,12 @@ def main():
     else:
         rank_zero_result(lambda: read_cache(matrix, baseline, arm["model"])[1], rank)
         data, cache_key = read_cache(matrix, baseline, arm["model"], verify_files=False)
+    longest_indices = None
+    if args.qualify_longest_batch:
+        if args.max_updates >= math.ceil(len(data["train"]) / matrix["shared_settings"]["global_batch_size"]):
+            raise ValueError("A qualification must stop before completing an epoch")
+        longest_indices = rank_zero_result(lambda: sorted(
+            range(len(data["train"])), key=lambda i: (-len(data["train"][i]["input_ids"]), i))[:dp_size], rank)
     parent_identity = None
     from scripts.world_model_comparison_tracking import (
         alarm_policy, initialize_training_run, log_training_metrics,
@@ -341,6 +384,9 @@ def main():
         "alarm_policy": alarm_policy(args.alarm_root, args.alarm_every_updates),
         "memory_policy": ("inkling_cpu_parameters_guarded_fetch_bounded_attention_unsplit_buffers_v3"
                           if arm["model"] == "inkling" else "native_zero3_v1"),
+        "activation_checkpointing": checkpointing_policy,
+        "recovery_checkpoint_policy": recovery_policy,
+        "diagnostic_longest_batch": longest_indices,
     }
     if parallel is not None:
         identity["parallelism"] = {"schema": "mentor-comparison-expert-tp-zero3-v1",
@@ -412,7 +458,8 @@ def main():
     if args.parent_export and arm["mode"] == "lora":
         from scripts.world_model_comparison_handoff import load_parent_adapter
         load_parent_adapter(model, args.parent_export, rank, parallel=parallel)
-    routing_handles = enable_activation_checkpointing(model)
+    routing_handles = enable_activation_checkpointing(model, policy=checkpointing_policy,
+        tp_group=parallel.tp_group if parallel is not None else None)
     leaves = set_z3_leaf_modules(model, ["GptOssExperts", "InklingExperts"], raise_if_not_found=True)
     trainable = sum(parameter_count(p) for p in model.parameters() if p.requires_grad)
     if parallel is not None:
@@ -449,6 +496,7 @@ def main():
                  completed_training=False, logical_rows_seen=0, padding_rows_seen=0,
                  best_validation_loss=None, best_tag=None,
                  run_id=f"{arm['method_id']}-{'smoke' if args.tiny_model else 'train'}-{os.environ.get('SLURM_JOB_ID', output.name)}")
+    resume_verification = None
     if args.resume_from_checkpoint:
         checkpoint = args.resume_from_checkpoint.resolve()
         saved = json.loads((checkpoint / "comparison_state.json").read_text())
@@ -464,6 +512,14 @@ def main():
         state = {key: restored[key] for key in saved}
         if state != saved:
             raise ValueError("DeepSpeed checkpoint metadata differs from its receipt")
+        if engine.global_steps != state["step"]:
+            raise ValueError("DeepSpeed optimizer update count differs from the saved training step")
+        optimizer_steps = sorted({int(value["step"]) for value in engine.optimizer.optimizer.state.values()
+                                  if "step" in value})
+        if optimizer_steps != [state["step"]]:
+            raise ValueError(f"Restored Adam steps differ from the saved training step: {optimizer_steps}")
+        resume_verification = {"checkpoint": str(checkpoint), "global_steps": engine.global_steps,
+                               "optimizer_steps": optimizer_steps}
         rng = torch.load(checkpoint / f"rng-rank-{rank:05d}.pt", map_location="cpu", weights_only=False)
         random.setstate(rng["python"])
         torch.set_rng_state(rng["torch"])
@@ -525,6 +581,8 @@ def main():
             state["best_tag"] = f"checkpoint-step-{state['step']:06d}"
         with measure_phase("checkpoint"):
             save_checkpoint(engine, output, state, rank)
+        if recovery_policy:
+            rank_zero_result(lambda: prune_recovery_checkpoints(output, state, recovery_policy["keep"]), rank)
 
     phase_seconds["initialization"] = time.monotonic() - invocation_started
     phase_counts["initialization"] = 1
@@ -535,6 +593,7 @@ def main():
         record({"step": state["step"], "eval/loss": initial_loss,
                 "event": "validation_before_training", **segments})
     started = time.monotonic()
+    last_recovery_save = started
     eval_steps = matrix["shared_settings"].get("eval_steps", 0)
     engine.train()
     budget_stop = False
@@ -550,6 +609,8 @@ def main():
             segment_totals = empty_segment_totals(engine.device)
             real_rows = min(batch, len(order) - update * batch)
             for index, weight in local_update_samples(order, update, batch, dp_rank, dp_size):
+                if longest_indices is not None and state["step"] == 1:
+                    index = longest_indices[dp_rank]
                 inputs, labels, segments = collate([data["train"][index]], tokenizer.pad_token_id,
                                                    engine.device, return_segments=True)
                 values, totals = assistant_loss(engine(**inputs, use_cache=False).logits, labels, segments=segments)
@@ -587,6 +648,21 @@ def main():
             if (args.alarm_every_updates and state["step"] % args.alarm_every_updates == 0
                     and state["step"] < max_steps):
                 publish_generation_snapshot()
+            if recovery_policy and state["step"] < max_steps:
+                # Rank zero chooses the boundary: clocks and I/O timing may
+                # differ between ranks, while ZeRO checkpointing is collective.
+                due = [None]
+                if rank == 0:
+                    due[0] = ((state["step"] == 1 and recovery_policy["save_first_update"])
+                              or time.monotonic() - last_recovery_save >= recovery_policy["interval_seconds"])
+                torch.distributed.broadcast_object_list(due, src=0)
+                if due[0]:
+                    with measure_phase("checkpoint"):
+                        tag = save_checkpoint(engine, output, state, rank)
+                    rank_zero_result(lambda: prune_recovery_checkpoints(output, state, recovery_policy["keep"]), rank)
+                    last_recovery_save = time.monotonic()
+                    if rank == 0:
+                        print(json.dumps({"event": "recovery_checkpoint", "step": state["step"], "checkpoint": tag}), flush=True)
             if args.run_seconds:
                 elapsed = torch.tensor(time.monotonic() - invocation_started, device=engine.device)
                 torch.distributed.all_reduce(elapsed, op=torch.distributed.ReduceOp.MAX)
@@ -610,10 +686,7 @@ def main():
             export_weights(model, tokenizer, final_export, rank, state, parallel=parallel)
         publish_generation_snapshot(final_export)
     if rank == 0:
-        # Retain the best validation checkpoint and final resumable state.
-        for directory in output.glob("checkpoint-step-*"):
-            if directory.name not in {state["best_tag"], final_tag} and (directory / "CHECKPOINT_COMPLETE").is_file():
-                shutil.rmtree(directory)
+        prune_recovery_checkpoints(output, state, recovery_policy["keep"] if recovery_policy else 1)
         write_json(output / "training_summary.json", dict(
             state, final_checkpoint=final_tag,
             completed_training=state["step"] == total_steps,
@@ -627,6 +700,8 @@ def main():
             runtime_environment=runtime_environment,
             activation_offload=(model._inkling_memory_policy.snapshot()
                                 if arm["model"] == "inkling" else None),
+            routing_replay=getattr(model, "_routing_replay_statistics", None),
+            resume_verification=resume_verification,
         ))
         if wandb_run is not None:
             wandb_run.finish()

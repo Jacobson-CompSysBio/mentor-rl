@@ -15,6 +15,7 @@ from scripts.s2_moe_checkpointing import (
     CHECKPOINT_POLICY,
     checkpoint_contexts,
     gradient_checkpointing_kwargs,
+    reentrant_routing_checkpoint,
 )
 
 
@@ -142,3 +143,65 @@ def test_configuration_uses_nonreentrant_checkpoint_and_default_metadata_checks(
     assert options["use_reentrant"] is False
     assert options["context_fn"] is checkpoint_contexts
     assert options.get("determinism_check", "default") == "default"
+
+
+def test_zero3_reentrant_replay_preserves_routes_and_router_expert_and_input_gradients():
+    reference = RoutedExperts()
+    repaired = deepcopy(reference)
+    plain_input, checked_input = input_tensor(), input_tensor()
+    plain_loss = reference(plain_input).square().sum()
+    statistics = {}
+    checked_loss = reentrant_routing_checkpoint(repaired, checked_input, statistics=statistics).square().sum()
+    repaired.perturb_recompute = True
+    plain_loss.backward()
+    checked_loss.backward()
+    torch.testing.assert_close(checked_loss, plain_loss, rtol=0, atol=0)
+    torch.testing.assert_close(checked_input.grad, plain_input.grad, rtol=0, atol=0)
+    for plain, checked in zip(reference.parameters(), repaired.parameters()):
+        assert plain.grad is not None and torch.count_nonzero(plain.grad)
+        torch.testing.assert_close(checked.grad, plain.grad, rtol=0, atol=0)
+    torch.testing.assert_close(repaired.routes[0], repaired.routes[1], rtol=0, atol=0)
+    assert statistics == {"forwards": 1, "replays": 1, "topk_operations": 1}
+
+
+def test_zero3_reentrant_replay_isolated_between_pending_microbatches_and_optimizer_steps():
+    reference = torch.nn.ModuleList([RoutedExperts(seed=3), RoutedExperts(seed=7)])
+    repaired = deepcopy(reference)
+    optimizers = [torch.optim.AdamW(model.parameters(), lr=.01, foreach=False)
+                  for model in (reference, repaired)]
+    for step in range(3):
+        for optimizer in optimizers:
+            optimizer.zero_grad(set_to_none=True)
+        for layer in repaired:
+            layer.perturb_recompute = False
+        losses = [[], []]
+        for offset in (step * .1, step * .1 + .03):
+            plain, checked = input_tensor(offset), input_tensor(offset)
+            for plain_layer, checked_layer in zip(reference, repaired):
+                plain = plain_layer(plain)
+                checked = reentrant_routing_checkpoint(checked_layer, checked)
+            losses[0].append(plain.square().sum())
+            losses[1].append(checked.square().sum())
+        for layer in repaired:
+            layer.perturb_recompute = True
+        for values in losses:
+            sum(values).backward()
+        for plain, checked in zip(reference.parameters(), repaired.parameters()):
+            torch.testing.assert_close(checked.grad, plain.grad, rtol=0, atol=0)
+        for optimizer in optimizers:
+            optimizer.step()
+        for plain, checked in zip(reference.parameters(), repaired.parameters()):
+            torch.testing.assert_close(checked, plain, rtol=0, atol=0)
+
+
+def test_zero3_reentrant_replay_rejects_changed_topk_shape():
+    k = 2
+
+    def routed(hidden):
+        values, _ = torch.topk(hidden, k, dim=-1)
+        return values.square()
+
+    loss = reentrant_routing_checkpoint(routed, input_tensor()).sum()
+    k = 1
+    with pytest.raises(RuntimeError, match="metadata changed"):
+        loss.backward()

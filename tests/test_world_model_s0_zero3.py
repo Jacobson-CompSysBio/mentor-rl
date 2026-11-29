@@ -21,6 +21,24 @@ from scripts.world_model_s0_zero3 import (
 
 
 class Zero3ComparisonTests(unittest.TestCase):
+    def test_recovery_retention_keeps_latest_two_and_best_and_never_deletes_incomplete(self):
+        from scripts.train_sft_s0_zero3 import prune_recovery_checkpoints, recovery_checkpoint_policy
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for step in range(1, 6):
+                path = root / f"checkpoint-step-{step:06d}"
+                path.mkdir()
+                if step != 3:
+                    (path / "CHECKPOINT_COMPLETE").write_text("complete\n")
+            prune_recovery_checkpoints(root, {"best_tag": "checkpoint-step-000001"}, 2)
+            self.assertEqual(sorted(path.name for path in root.iterdir()), [
+                "checkpoint-step-000001", "checkpoint-step-000003",
+                "checkpoint-step-000004", "checkpoint-step-000005"])
+        self.assertIsNone(recovery_checkpoint_policy({}))
+        with self.assertRaises(ValueError):
+            recovery_checkpoint_policy({"recovery_checkpoint": {
+                "interval_seconds": 0, "keep": 1, "save_first_update": True}})
+
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(1)

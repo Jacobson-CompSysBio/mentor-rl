@@ -19,7 +19,7 @@ from scripts.world_model_comparison_parallel import (
     local_model_config, native_parameter_shape, parameter_kind, shard_parameter,
     shard_training_tensor,
 )
-from scripts.world_model_s0_zero3 import configure_fine_tuning, model_loader, tiny_config
+from scripts.world_model_s0_zero3 import configure_fine_tuning, enable_activation_checkpointing, model_loader, tiny_config
 
 
 def _config(model_name):
@@ -75,6 +75,10 @@ def _worker(rank, world_size, rendezvous, output, device_kind="cpu"):
                     for name, value in candidate.named_buffers():
                         value.copy_(expected_buffers[name])
                 install_training_tp(candidate, parallel)
+                if model_name == "gpt_oss_120b" and mode == "full":
+                    candidate.train()
+                    enable_activation_checkpointing(candidate, policy="reentrant_with_routing_replay_v2",
+                                                    tp_group=parallel.tp_group)
                 with unittest.TestCase().assertRaises(ValueError):
                     install_training_tp(candidate, parallel)
                 torch.manual_seed(1019)

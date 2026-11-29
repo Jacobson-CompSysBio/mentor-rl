@@ -22,6 +22,14 @@
     "warmup_rounding": "ceil",
     "checkpoint_policy": "best_validation_and_final",
     "activation_checkpointing": "reentrant_with_routing_check_v1",
+    "activation_checkpointing_overrides": {
+      "gpt_oss_120b": "reentrant_with_routing_replay_v2"
+    },
+    "recovery_checkpoint": {
+      "interval_seconds": 1200,
+      "keep": 2,
+      "save_first_update": true
+    },
     "optimizer": "AdamW",
     "adam_betas": [
       0.9,
