@@ -210,9 +210,17 @@ def external_marker(root, state="running"):
                 "matrix_sha256": allocation.file_sha256(matrix), "training_directory": str(training.resolve())}
     allocation._write_json(root / "run.json", identity)
     value = dict(identity, schema_version=allocation.EXTERNAL_TRAINING_SCHEMA, state=state)
-    if state == "completed":
+    if state in {"completed", "checkpointed"}:
         summary = training / "training_summary.json"
-        allocation._write_json(summary, dict(identity, completed_training=True))
+        content = dict(identity, completed_training=state == "completed")
+        if state == "checkpointed":
+            content.update(step=54, epoch=0, next_update=54, invocation_updates=54,
+                stopped_for_walltime=True, final_checkpoint="checkpoint-step-000054")
+            checkpoint = training / content["final_checkpoint"]
+            allocation._write_json(checkpoint / "comparison_state.json", content)
+            (checkpoint / "CHECKPOINT_COMPLETE").write_text("complete\n")
+            value["continuation_job_id"] = "456"
+        allocation._write_json(summary, content)
         value["training_summary_sha256"] = allocation.file_sha256(summary)
     path = root / "external_status.json"
     allocation._write_json(path, value)
@@ -244,6 +252,46 @@ def test_external_completion_requires_exact_run_and_real_hashed_summary(tmp_path
     allocation._write_json(path, status)
     with pytest.raises(ValueError, match="bound training summary"):
         read_external(tmp_path, path)
+
+
+def test_checkpointed_trainer_keeps_watchers_alive_between_allocations(tmp_path):
+    path = external_marker(tmp_path, "checkpointed")
+    assert read_external(tmp_path, path)["continuation_job_id"] == "456"
+    def advance(clock, requests):
+        clock.now += 2000
+    with patch.object(allocation, "external_trainer_scheduler_state", return_value="PENDING") as accounting:
+        result, dispatched, merged = run_mocked(tmp_path, [], external_status=path, on_sleep=advance)
+    assert result["external_training_state"] == "checkpointed"
+    assert result["final_complete"] is False
+    assert not dispatched and not merged
+    accounting.assert_called_once()
+    assert accounting.call_args.args[0]["continuation_job_id"] == "456"
+    checkpoint = tmp_path / "training/checkpoint-step-000054/CHECKPOINT_COMPLETE"
+    checkpoint.unlink()
+    with pytest.raises(ValueError, match="checkpoint is incomplete"):
+        read_external(tmp_path, path)
+
+
+def test_checkpointed_trainer_stops_watchers_if_its_queued_continuation_dies(tmp_path):
+    path = external_marker(tmp_path, "checkpointed")
+    def advance(clock, requests):
+        clock.now += 2000
+    with patch.object(allocation, "external_trainer_scheduler_state", return_value="CANCELLED"):
+        run_mocked(tmp_path, [], external_status=path, on_sleep=advance,
+                   expected_error="trainer job 456 is CANCELLED")
+
+
+def test_completed_allocation_can_publish_a_continuation_during_accounting_probe(tmp_path):
+    path = external_marker(tmp_path)
+    def advance(clock, requests):
+        clock.now += 2000
+    def checkpoint(status):
+        external_marker(tmp_path, "checkpointed")
+        return "COMPLETED"
+    with patch.object(allocation, "external_trainer_scheduler_state", side_effect=checkpoint):
+        result, _, _ = run_mocked(tmp_path, [], external_status=path, on_sleep=advance)
+    assert result["external_training_state"] == "checkpointed"
+    assert result["final_complete"] is False
 
 
 def test_external_worker_waits_for_missing_marker_and_late_final(tmp_path):

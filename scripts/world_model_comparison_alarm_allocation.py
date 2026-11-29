@@ -33,6 +33,26 @@ def _write_json(path, value):
     temporary.replace(path)
 
 
+def validate_training_continuation(summary, training_directory):
+    """Require a durable optimizer boundary and actual progress before requeue."""
+    tag = summary.get("final_checkpoint")
+    if (summary.get("completed_training") is not False
+            or summary.get("stopped_for_walltime") is not True
+            or type(summary.get("invocation_updates")) is not int
+            or summary["invocation_updates"] < 1
+            or type(summary.get("step")) is not int or summary["step"] < 1
+            or not isinstance(tag, str) or not re.fullmatch(r"checkpoint-step-\d{6,}", tag)
+            or tag != f"checkpoint-step-{summary.get('step', -1):06d}"):
+        raise ValueError("Training continuation requires walltime progress and a complete checkpoint")
+    checkpoint = Path(training_directory) / tag
+    if not (checkpoint / "CHECKPOINT_COMPLETE").is_file():
+        raise ValueError("Training continuation checkpoint is incomplete")
+    state = json.loads((checkpoint / "comparison_state.json").read_text())
+    if any(state.get(name) != summary.get(name) for name in (
+            "run_id", "step", "epoch", "next_update", "method_id", "stage", "matrix_sha256")):
+        raise ValueError("Training continuation checkpoint differs from its summary")
+
+
 def read_external_training_status(path, root, *, method_id, stage, matrix_sha256):
     """Validate the producer's atomic status and its durable training identity.
 
@@ -44,7 +64,7 @@ def read_external_training_status(path, root, *, method_id, stage, matrix_sha256
         return None
     status = json.loads(path.read_text())
     if (status.get("schema_version") != EXTERNAL_TRAINING_SCHEMA
-            or status.get("state") not in {"running", "completed", "failed"}
+            or status.get("state") not in {"running", "checkpointed", "completed", "failed"}
             or any(status.get(key) != value for key, value in {
                 "method_id": method_id, "stage": stage, "matrix_sha256": matrix_sha256}.items())
             or not isinstance(status.get("run_id"), str) or not status["run_id"]
@@ -58,7 +78,7 @@ def read_external_training_status(path, root, *, method_id, stage, matrix_sha256
         raise ValueError("External training status differs from the immutable alarm run identity")
     if status["state"] == "failed":
         raise RuntimeError("External training failed: " + str(status.get("error", "inspect training logs")))
-    if status["state"] == "completed":
+    if status["state"] in {"completed", "checkpointed"}:
         if identity is None:
             raise ValueError("External training completed without its immutable alarm run identity")
         summary_path = Path(status["training_directory"]) / "training_summary.json"
@@ -67,8 +87,13 @@ def read_external_training_status(path, root, *, method_id, stage, matrix_sha256
         if status.get("training_summary_sha256") != file_sha256(summary_path):
             raise ValueError("External training completion changed its training summary SHA256")
         summary = json.loads(summary_path.read_text())
-        if (summary.get("completed_training") is not True
-                or any(summary.get(name) != status[name] for name in names[:-1])):
+        if any(summary.get(name) != status[name] for name in names[:-1]):
+            raise ValueError("External training completion differs from its bound training summary")
+        if status["state"] == "checkpointed":
+            validate_training_continuation(summary, status["training_directory"])
+            if not re.fullmatch(r"[1-9][0-9]*", str(status.get("continuation_job_id", ""))):
+                raise ValueError("Checkpointed training lacks its continuation job")
+        elif summary.get("completed_training") is not True:
             raise ValueError("External training completion differs from its bound training summary")
     return status
 
@@ -81,7 +106,8 @@ def external_trainer_scheduler_state(status):
     """
     if not os.environ.get("SLURM_JOB_ID") or not status or status.get("job_id") is None:
         return None
-    job = str(status["job_id"])
+    job = str(status.get("continuation_job_id") if status.get("state") == "checkpointed"
+              else status["job_id"])
     if not re.fullmatch(r"[1-9][0-9]*", job):
         raise ValueError("External trainer marker has an invalid Slurm job ID")
     try:
@@ -400,15 +426,19 @@ def run_alarm_allocation(*, matrix_path, method_id, training_command, alarm_root
             status = read_external_training_status(external_training_status, root,
                 method_id=method_id, stage=stage, matrix_sha256=matrix_sha256)
             scheduler_state = None
-            if not final_complete and status and status["state"] == "running":
+            if not final_complete and status and status["state"] in {"running", "checkpointed"}:
+                observed_job = (status["continuation_job_id"] if status["state"] == "checkpointed"
+                                else status.get("job_id"))
                 scheduler_state = external_trainer_scheduler_state(status)
                 if scheduler_state in TERMINAL_SLURM_STATES:
                     # The producer may have atomically published its terminal
                     # marker after our first read but before sacct returned.
                     status = read_external_training_status(external_training_status, root,
                         method_id=method_id, stage=stage, matrix_sha256=matrix_sha256)
-                    if status is None or status["state"] != "completed":
-                        raise RuntimeError(f"External trainer job {status.get('job_id') if status else 'unknown'} "
+                    current_job = ((status["continuation_job_id"] if status["state"] == "checkpointed"
+                                    else status.get("job_id")) if status else None)
+                    if status is None or (status["state"] != "completed" and current_job == observed_job):
+                        raise RuntimeError(f"External trainer job {observed_job} "
                             f"is {scheduler_state} without a completed training marker; refusing alarm-watch retry")
             if status and status["state"] == "completed" and final is None:
                 raise RuntimeError("Completed external training has no final alarm request")

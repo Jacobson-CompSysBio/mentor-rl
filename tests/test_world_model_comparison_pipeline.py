@@ -401,6 +401,64 @@ class PipelineTests(unittest.TestCase):
         directory = pipeline.run_directory(self.plan, self.arm, "s0")
         self.assertEqual(json.loads((directory / "external_training_status.json").read_text())["state"], "failed")
 
+    def checkpointed_training(self, directory, *, step, updates):
+        tag = f"checkpoint-step-{step:06d}"
+        state = {"run_id": f"{self.arm}-train-999", "method_id": self.arm,
+            "stage": "s0", "matrix_sha256": "fixture", "step": step,
+            "epoch": 0, "next_update": step, "completed_training": False}
+        pipeline.write_json(directory / "training" / tag / "comparison_state.json", state)
+        (directory / "training" / tag / "CHECKPOINT_COMPLETE").write_text("complete\n")
+        pipeline.write_json(directory / "training/training_summary.json", dict(state,
+            final_checkpoint=tag, invocation_updates=updates, stopped_for_walltime=True))
+
+    def test_separate_training_resumes_one_run_and_one_watcher_chain(self):
+        self.enable_alarms()
+        self.plan["generation_alarms"]["allocation"] = "separate"
+        self.plan["training_walltime_hours"] = {self.arm: 12}
+        self.plan["training_shutdown_seconds"] = {self.arm: 7200}
+        self.plan["max_training_allocations"] = 3
+        directory = pipeline.run_directory(self.plan, self.arm, "s0")
+        with patch.object(pipeline, "srun_python", side_effect=lambda *args:
+                self.checkpointed_training(directory, step=54, updates=54)) as srun, \
+                patch.object(pipeline, "submit", return_value="1000") as submit:
+            pipeline.execute(self.root / "plan.json", self.plan, self.arm, "s0", "train")
+        self.assertEqual([call.args[-1] for call in submit.call_args_list], ["alarm_watch", "train"])
+        self.assertEqual(submit.call_args.kwargs["dependency"], "999")
+        args = srun.call_args.args[1]
+        self.assertEqual(args[args.index("--run-seconds") + 1], 36000)
+        status = json.loads((directory / "external_training_status.json").read_text())
+        self.assertEqual((status["state"], status["continuation_job_id"]), ("checkpointed", "1000"))
+        with patch.dict(os.environ, {"SLURM_JOB_ID": "1000"}), \
+                patch.object(pipeline, "srun_python", side_effect=lambda *args:
+                    self.checkpointed_training(directory, step=108, updates=54)) as srun, \
+                patch.object(pipeline, "submit", return_value="1001") as submit:
+            pipeline.execute(self.root / "plan.json", self.plan, self.arm, "s0", "train")
+        self.assertEqual(submit.call_count, 1)
+        self.assertEqual(submit.call_args.args[-1], "train")
+        self.assertEqual(submit.call_args.kwargs["dependency"], "1000")
+        self.assertIn(directory / "training/checkpoint-step-000054", srun.call_args.args[1])
+        self.assertEqual(json.loads((directory / "external_training_status.json").read_text())["run_id"],
+                         f"{self.arm}-train-999")
+
+    def test_separate_continuation_rejects_incomplete_or_unbounded_restart(self):
+        self.enable_alarms()
+        self.plan["generation_alarms"]["allocation"] = "separate"
+        self.plan["max_training_allocations"] = 1
+        directory = pipeline.run_directory(self.plan, self.arm, "s0")
+        def finish(*args):
+            self.checkpointed_training(directory, step=54, updates=54)
+        with patch.object(pipeline, "srun_python", side_effect=finish), \
+                patch.object(pipeline, "submit") as submit:
+            with self.assertRaisesRegex(RuntimeError, "continuation limit"):
+                pipeline.execute(self.root / "plan.json", self.plan, self.arm, "s0", "train")
+        self.assertEqual([call.args[-1] for call in submit.call_args_list], ["alarm_watch"])
+        self.plan["max_training_allocations"] = 3
+        (directory / "training/checkpoint-step-000054/CHECKPOINT_COMPLETE").unlink()
+        with patch.object(pipeline, "srun_python"), patch.object(pipeline, "submit") as submit:
+            with self.assertRaisesRegex(ValueError, "checkpoint is incomplete"):
+                pipeline.execute(self.root / "plan.json", self.plan, self.arm, "s0", "train")
+        submit.assert_not_called()
+
 
 class EvaluationMergeTests(unittest.TestCase):
     def test_changed_predictions_cannot_be_scored(self):

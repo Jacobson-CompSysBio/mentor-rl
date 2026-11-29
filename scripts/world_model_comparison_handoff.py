@@ -62,8 +62,14 @@ def _local_file(directory: Path, name: str) -> Path:
     return path
 
 
+def _verify_export_files(directory: Path, files: dict) -> None:
+    for name, digest in files.items():
+        if file_sha256(_local_file(directory, name)) != digest:
+            raise ValueError(f"Parent export file changed: {name}")
+
+
 def _read_export(parent_dir: Path, *, allow_tiny: bool = False,
-                 allow_incomplete: bool = False) -> tuple[dict, str]:
+                 allow_incomplete: bool = False, file_verifier=None) -> tuple[dict, str]:
     parent_dir = Path(parent_dir).resolve()
     if parent_dir.name.endswith(".incomplete"):
         raise ValueError("Parent export is incomplete")
@@ -75,9 +81,7 @@ def _read_export(parent_dir: Path, *, allow_tiny: bool = False,
     observed = {path.name for path in parent_dir.iterdir() if path.name != receipt.name}
     if observed != set(files):
         raise ValueError("Parent export file inventory changed")
-    for name, digest in files.items():
-        if file_sha256(_local_file(parent_dir, name)) != digest:
-            raise ValueError(f"Parent export file changed: {name}")
+    (file_verifier or _verify_export_files)(parent_dir, files)
     completion_fields = ("training_run_completed", "training_run_summary_file", "training_run_summary_sha256")
     completed_run = False
     if any(key in identity for key in completion_fields):

@@ -8,6 +8,7 @@ distributed process group, model, KV cache, and sequence of requests.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 import importlib.metadata
 import json
@@ -25,11 +26,13 @@ from scripts.world_model_s0_zero3 import ROOT
 
 
 def validate_inference_export(matrix: dict, arm: dict, export_dir: Path, *,
-                              tiny: bool = False, diagnostic: bool = False) -> dict:
+                              tiny: bool = False, diagnostic: bool = False,
+                              file_verifier=None) -> dict:
     """Verify immutable inference weights without requiring their own gate result."""
     from scripts.world_model_comparison_handoff import _read_export
 
-    export, digest = _read_export(Path(export_dir), allow_tiny=tiny, allow_incomplete=diagnostic)
+    export, digest = _read_export(Path(export_dir), allow_tiny=tiny,
+                                  allow_incomplete=diagnostic, file_verifier=file_verifier)
     expected = {"stage": matrix.get("stage", "s0"), "model": arm["model"],
                 "mode": arm["mode"], "method_id": arm["method_id"],
                 "lora": arm.get("lora"), "tiny_model": tiny}
@@ -75,6 +78,59 @@ def _rank_zero_result(function, rank):
     if "error" in message[0]:
         raise ValueError(message[0]["error"])
     return message[0]["value"]
+
+
+def validate_distributed_inference_export(matrix, arm, export_dir, *, tiny=False,
+                                         diagnostic=False, poll_seconds=5):
+    """Hash every export file across the replica, with collective progress.
+
+    Metadata is checked on rank zero before dispatch and again after hashing.
+    Hashing runs in a thread so the main thread can keep the process group alive
+    and propagate a corrupt/missing shard to every rank, including idle ranks.
+    The ordinary single-process validator continues to check every file itself.
+    """
+    import torch.distributed as dist
+    from scripts.world_model_comparison_handoff import _verify_export_files
+
+    if not dist.is_initialized():
+        return validate_inference_export(matrix, arm, export_dir, tiny=tiny, diagnostic=diagnostic)
+    rank, world = dist.get_rank(), dist.get_world_size()
+    path = Path(export_dir)
+
+    def metadata():
+        # The distributed phase below owns all file hashes; metadata validation
+        # must not first hash the entire multi-terabyte export on rank zero.
+        return validate_inference_export(matrix, arm, path, tiny=tiny,
+            diagnostic=diagnostic, file_verifier=lambda directory, files: None)
+
+    identity = _rank_zero_result(metadata, rank)
+    files = identity["export"]["files"]
+    assigned = {name: files[name] for name in sorted(files)[rank::world]}
+    started = time.monotonic()
+    if rank == 0:
+        print(f"Verifying {len(files)} export files across {world} ranks", flush=True)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(_verify_export_files, path, assigned)
+        while True:
+            status = {"done": future.done(), "error": None}
+            if status["done"]:
+                error = future.exception()
+                if error is not None:
+                    status["error"] = f"Rank {rank}: {type(error).__name__}: {error}"
+            statuses = [None] * world
+            dist.all_gather_object(statuses, status)
+            errors = [item["error"] for item in statuses if item["error"]]
+            if errors:
+                raise ValueError("Export verification failed: " + "; ".join(errors))
+            if all(item["done"] for item in statuses):
+                break
+            time.sleep(poll_seconds)
+    checked = _rank_zero_result(metadata, rank)
+    if checked != identity:
+        raise ValueError("Export metadata changed during distributed verification")
+    if rank == 0:
+        print(f"Export verification finished in {time.monotonic() - started:.1f}s", flush=True)
+    return identity
 
 
 class GenerationDeadlineExceeded(TimeoutError):
@@ -197,8 +253,8 @@ class ComparisonInferenceBackend:
         for name, version in versions.items():
             if version.split("+", 1)[0] != matrix["tested_stack"][name]:
                 raise ValueError(f"Inference stack mismatch: {name} {version}")
-        self.identity = _rank_zero_result(lambda: validate_inference_export(
-            matrix, arm, self.export_dir, tiny=self.tiny, diagnostic=self.diagnostic), self.rank)
+        self.identity = validate_distributed_inference_export(
+            matrix, arm, self.export_dir, tiny=self.tiny, diagnostic=self.diagnostic)
         spec = matrix["models"][arm["model"]]
         model_path = ROOT / spec["path"]
         self.tokenizer = AutoTokenizer.from_pretrained(model_path, local_files_only=True)
@@ -299,8 +355,8 @@ class ComparisonInferenceBackend:
     def _load_export_request(self, request):
         from scripts.world_model_comparison_tp import reload_comparison_tp_weights
         path = Path(request["export_dir"])
-        identity = _rank_zero_result(lambda: validate_inference_export(
-            self.matrix, self.arm, path, tiny=self.tiny, diagnostic=self.diagnostic), self.rank)
+        identity = validate_distributed_inference_export(
+            self.matrix, self.arm, path, tiny=self.tiny, diagnostic=self.diagnostic)
         previous, current = self.identity["export"], identity["export"]
         if current["run_id"] != previous["run_id"] or current["step"] < previous["step"]:
             raise ValueError("Alarm weights must advance within the same training run")

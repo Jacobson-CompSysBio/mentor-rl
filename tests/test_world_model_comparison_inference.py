@@ -8,6 +8,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
@@ -104,6 +105,54 @@ def _rpc_worker(rank, rendezvous, output):
             Path(output).write_text(json.dumps([first, second, backend.last_generation, memory]))
             backend.close()
         dist.barrier()
+    finally:
+        dist.destroy_process_group()
+
+
+def _export_verification_worker(rank, rendezvous, directory):
+    import time
+    from datetime import timedelta
+    import torch.distributed as dist
+    from scripts import world_model_comparison_handoff as handoff
+    from scripts.world_model_comparison_inference import validate_distributed_inference_export
+    from scripts.world_model_s0_comparison import file_sha256
+
+    directory = Path(directory)
+    base, export = directory / "base", directory / "export"
+    dist.init_process_group("gloo", init_method=f"file://{rendezvous}", rank=rank,
+                            world_size=2, timeout=timedelta(seconds=15))
+    try:
+        matrix = {"stage": "s0", "models": {"inkling": {
+            "path": str(base), "config_sha256": file_sha256(base / "config.json"),
+            "index_sha256": file_sha256(base / "model.safetensors.index.json")}}}
+        arm = {"model": "inkling", "mode": "full", "method_id": "inkling-s0-full"}
+        checked = []
+        original = handoff._verify_export_files
+
+        def verify(path, files):
+            checked.extend(files)
+            if rank:
+                time.sleep(.2)  # Other ranks must keep participating after finishing.
+            original(path, files)
+
+        outcomes = []
+        for scenario in ("valid", "corrupt", "missing"):
+            if rank == 0 and scenario == "corrupt":
+                (export / "shard-1.bin").write_text("corrupt")
+            if rank == 0 and scenario == "missing":
+                (export / "shard-1.bin").write_text("weights")
+                (export / "shard-2.bin").unlink()
+            dist.barrier()
+            try:
+                with patch.object(handoff, "_verify_export_files", side_effect=verify):
+                    result = validate_distributed_inference_export(matrix, arm, export,
+                        diagnostic=True, poll_seconds=.01)
+                outcomes.append({"scenario": scenario, "run_id": result["export"]["run_id"]})
+            except ValueError as error:
+                outcomes.append({"scenario": scenario, "error": str(error)})
+            dist.barrier()
+        (directory / f"verification-rank-{rank}.json").write_text(json.dumps({
+            "checked": checked, "outcomes": outcomes}))
     finally:
         dist.destroy_process_group()
 
@@ -304,6 +353,39 @@ def _check_resident_reload(matrix, arm, source, initial_export, identity, direct
 
 
 class ComparisonInferenceTests(unittest.TestCase):
+    def test_distributed_export_hashes_cover_every_file_and_propagate_errors(self):
+        import torch.multiprocessing as mp
+        from scripts.world_model_s0_comparison import file_sha256
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            base, export = root / "base", root / "export"
+            base.mkdir()
+            export.mkdir()
+            for name in ("config.json", "model.safetensors.index.json", "tokenizer_config.json"):
+                (base / name).write_text("{}")
+            for index in range(5):
+                (export / f"shard-{index}.bin").write_text("weights")
+            identity = {"stage": "s0", "model": "inkling", "mode": "full",
+                "method_id": "inkling-s0-full", "lora": None, "tiny_model": False,
+                "completed_training": False, "run_id": "verification-fixture",
+                "format": "huggingface_full", "weight_layout": "native_model_state_dict",
+                "model_identity": {"config_sha256": file_sha256(base / "config.json"),
+                    "index_sha256": file_sha256(base / "model.safetensors.index.json")},
+                "tokenizer_hashes": {"tokenizer_config.json": file_sha256(base / "tokenizer_config.json")},
+                "files": {path.name: file_sha256(path) for path in export.iterdir()}}
+            (export / "comparison_export.json").write_text(json.dumps(identity))
+            mp.spawn(_export_verification_worker,
+                args=(str(root / "rendezvous"), temporary), nprocs=2, join=True)
+            reports = [json.loads((root / f"verification-rank-{rank}.json").read_text()) for rank in range(2)]
+            for report in reports:
+                self.assertEqual(report["outcomes"][0]["run_id"], "verification-fixture")
+                self.assertIn("Rank 1", report["outcomes"][1]["error"])
+                self.assertIn("file changed: shard-1.bin", report["outcomes"][1]["error"])
+                self.assertIn("inventory changed", report["outcomes"][2]["error"])
+            for filename in identity["files"]:
+                self.assertEqual(sum(report["checked"].count(filename) for report in reports), 2)
+
     @classmethod
     def setUpClass(cls):
         torch.set_num_threads(1)

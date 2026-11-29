@@ -167,7 +167,7 @@ def submit(plan_path, plan, arm, stage, action, *, dependency=None, indices=None
         f"--gpus-per-node={8 if action != 'merge' else 0}", f"--time={hours}:00:00",
         f"--job-name=cmp_{stage_method(arm, stage)}_{action}", "--export=ALL"]
     if dependency:
-        command.append(f"--dependency=afterok:{dependency}")
+        command += [f"--dependency=afterok:{dependency}", "--kill-on-invalid-dep=yes"]
     if indices is not None:
         command.append("--array=" + ",".join(map(str, indices)))
     command.append(str(ROOT / "world_model_comparison_pipeline.slurm"))
@@ -316,7 +316,10 @@ def execute(plan_path, plan, arm, stage, action):
             arguments += ["--parent-export", selected_export(plan, arm, parent_stage),
                           "--parent-validation-report", parent / f"validation-{parent_stage}" / "report.json"]
         resources = allocation_resources(plan, spec, stage, action)
-        budget = resources["hours"] * 3600 - 2400
+        reserve = plan.get("training_shutdown_seconds", {}).get(spec["method_id"], 2400)
+        if type(reserve) is not int or not 0 < reserve < resources["hours"] * 3600:
+            raise ValueError("Training shutdown reserve must fit within its allocation")
+        budget = resources["hours"] * 3600 - reserve
         arguments += ["--run-seconds", budget]
         alarm_result = None
         if separate_alarms:
@@ -330,11 +333,25 @@ def execute(plan_path, plan, arm, stage, action):
             status_path = directory / "external_training_status.json"
             write_json(status_path, status)
             try:
-                submit(plan_path, plan, arm, stage, "alarm_watch")
+                # One watcher chain follows this logical run across training
+                # allocations; each continuation must not start a second chain.
+                if previous is None:
+                    submit(plan_path, plan, arm, stage, "alarm_watch")
                 srun_python("scripts/train_sft_s0_zero3.py", arguments)
                 summary = json.loads(summary_path.read_text())
-                if summary["run_id"] != run_id or not summary["completed_training"]:
-                    raise RuntimeError("Training reached its allocation budget before completing; resumable checkpoint retained")
+                if summary["run_id"] != run_id:
+                    raise ValueError("Training summary changed the logical run identity")
+                if not summary["completed_training"]:
+                    from scripts.world_model_comparison_alarm_allocation import validate_training_continuation
+                    validate_training_continuation(summary, training)
+                    if len(attempts) + 1 >= plan.get("max_training_allocations", 32):
+                        raise RuntimeError("Training continuation limit reached; resumable checkpoint retained")
+                    continuation = submit(plan_path, plan, arm, stage, "train",
+                                          dependency=os.environ["SLURM_JOB_ID"])
+                    write_json(status_path, dict(status, state="checkpointed",
+                        training_summary_sha256=file_sha256(summary_path),
+                        continuation_job_id=continuation))
+                    return
                 write_json(status_path, dict(status, state="completed",
                     training_summary_sha256=file_sha256(summary_path)))
             except BaseException as error:
