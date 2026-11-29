@@ -88,6 +88,30 @@ class Zero3ComparisonTests(unittest.TestCase):
                 self.assertEqual(len(rows), len(set(rows)))
         self.assertNotEqual(order, epoch_order(64, 900913, 1))
 
+    def test_inkling_lora_checkpoint_replay_matches_uncheckpointed_gradients(self):
+        arm = next(arm for arm in self.matrix["arms"] if arm["method_id"] == "inkling-s0-lora-r32")
+        torch.manual_seed(919)
+        reference = configure_fine_tuning(self.make_model(arm), arm).train()
+        with torch.no_grad():
+            for name, parameter in reference.named_parameters():
+                if "lora_B" in name:
+                    parameter.normal_(0, 0.02)
+        candidate = copy.deepcopy(reference)
+        enable_activation_checkpointing(candidate)
+        ids = torch.tensor([[1, 2, 3, 4, 5, 6, 7, 8]])
+        torch.manual_seed(831)
+        expected = reference(input_ids=ids, use_cache=False).logits
+        assistant_loss(expected, ids).mean().backward()
+        torch.manual_seed(831)
+        actual = candidate(input_ids=ids, use_cache=False).logits
+        assistant_loss(actual, ids).mean().backward()
+        torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-6)
+        for (name, source), (_, replayed) in zip(reference.named_parameters(), candidate.named_parameters()):
+            if source.grad is None:
+                self.assertIsNone(replayed.grad, name)
+            else:
+                torch.testing.assert_close(replayed.grad, source.grad, rtol=2e-4, atol=2e-6, msg=name)
+
     def test_validation_padding_is_synchronized_and_counted_once(self):
         for world in (2, 4, 8):
             shards = [list(evaluation_indices(3, rank, world)) for rank in range(world)]

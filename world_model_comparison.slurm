@@ -106,6 +106,7 @@ srun --kill-on-bad-exit=1 --cpu-bind=cores --gpu-bind=none --accel-bind=none bas
   args=(--config "${RUN_CONFIG}" --expected-config-sha256 "${MATRIX_SHA256}"
         --method-id "${METHOD_ID}" --output-dir "${OUTPUT_DIR}")
   [[ "${MODE}" != smoke ]] || args+=(--tiny-model --max-updates 2)
+  [[ "${MODE}" != smoke || -z "${SMOKE_TP_SIZE:-}" ]] || args+=(--tensor-parallel-size "${SMOKE_TP_SIZE}")
   [[ "${MODE}" != pilot ]] || args+=(--max-updates "${PILOT_UPDATES}")
   [[ "${QUALIFY_LONGEST_BATCH}" != 1 ]] || args+=(--qualify-longest-batch)
   [[ -z "${PARENT_EXPORT}" ]] || args+=(--parent-export "${PARENT_EXPORT}" --parent-validation-report "${PARENT_VALIDATION_REPORT}")

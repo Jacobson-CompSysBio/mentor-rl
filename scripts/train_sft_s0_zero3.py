@@ -111,6 +111,7 @@ def code_identity():
         "scripts/world_model_comparison_runtime.py",
         "scripts/world_model_comparison_tracking.py",
         "scripts/inkling_training_memory.py",
+        "scripts/moe_reentrant_checkpointing.py",
         "scripts/inkling_zero3_fetch.py",
         "scripts/world_model_comparison_parallel.py", "scripts/tp_ep_autograd.py",
         "runtime/world_model/s2_production_adapter.py", "runtime/world_model/s2_production_replay.py",

@@ -421,7 +421,8 @@ def enable_activation_checkpointing(model, *, policy="reentrant_with_routing_che
     Nonreentrant selective checkpointing retains references to full parameters
     which ZeRO-3 subsequently partitions. Reentrant checkpointing records the
     backward graph after regathering. GPT-OSS can replay top-k operation outputs
-    below autograd; the legacy policy rejects changed choices. Neither policy
+    below autograd; Inkling replays the forward's top-k indices while
+    recomputing scores, and the router check verifies those choices. No policy
     silently differentiates a different routed graph.
     """
     import torch
@@ -431,6 +432,8 @@ def enable_activation_checkpointing(model, *, policy="reentrant_with_routing_che
     if model.config.model_type == "inkling_mm_model":
         from scripts.inkling_training_memory import install_inkling_activation_offload
         model._inkling_memory_policy = install_inkling_activation_offload(model)
+        from scripts.moe_reentrant_checkpointing import install_router_replay
+        install_router_replay(model)
 
     if policy == "reentrant_with_routing_replay_v2":
         from functools import partial
