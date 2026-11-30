@@ -440,6 +440,43 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(json.loads((directory / "external_training_status.json").read_text())["run_id"],
                          f"{self.arm}-train-999")
 
+    def test_resume_after_failed_allocation_restarts_one_watcher_chain(self):
+        # The first allocation ran out of time with a code version that could not
+        # hand off: its status says failed and its watcher stopped with it.
+        self.enable_alarms()
+        self.plan["generation_alarms"]["allocation"] = "separate"
+        self.plan["max_training_allocations"] = 5
+        directory = pipeline.run_directory(self.plan, self.arm, "s0")
+        self.checkpointed_training(directory, step=94, updates=94)
+        pipeline.write_json(directory / "training-attempt-999.json", {"action": "train"})
+        failed = {"schema_version": "mentor-rl-comparison-external-training-status-v1", "state": "failed",
+                  "run_id": f"{self.arm}-train-999", "job_id": "999"}
+        for live, expected in (([], ["alarm_watch", "train"]), (["4242"], ["train"])):
+            with self.subTest(live_watchers=live):
+                pipeline.write_json(directory / "external_training_status.json", failed)
+                with patch.dict(os.environ, {"SLURM_JOB_ID": "1000"}), \
+                        patch.object(pipeline, "live_jobs", return_value=live) as lookup, \
+                        patch.object(pipeline, "srun_python", side_effect=lambda *args:
+                            self.checkpointed_training(directory, step=188, updates=94)) as srun, \
+                        patch.object(pipeline, "submit", return_value="1001") as submit:
+                    pipeline.execute(self.root / "plan.json", self.plan, self.arm, "s0", "train")
+                lookup.assert_called_once_with(f"cmp_{self.arm}_alarm_watch")
+                self.assertEqual([call.args[-1] for call in submit.call_args_list], expected)
+                self.assertIn(directory / "training/checkpoint-step-000094", srun.call_args.args[1])
+                status = json.loads((directory / "external_training_status.json").read_text())
+                self.assertEqual((status["state"], status["run_id"], status["continuation_job_id"]),
+                                 ("checkpointed", f"{self.arm}-train-999", "1001"))
+                self.checkpointed_training(directory, step=94, updates=94)
+        # A queued continuation keeps its chain without asking the scheduler.
+        with patch.dict(os.environ, {"SLURM_JOB_ID": "1002"}), \
+                patch.object(pipeline, "live_jobs") as lookup, \
+                patch.object(pipeline, "srun_python", side_effect=lambda *args:
+                    self.checkpointed_training(directory, step=188, updates=94)), \
+                patch.object(pipeline, "submit", return_value="1003") as submit:
+            pipeline.execute(self.root / "plan.json", self.plan, self.arm, "s0", "train")
+        lookup.assert_not_called()
+        self.assertEqual([call.args[-1] for call in submit.call_args_list], ["train"])
+
     def test_separate_continuation_rejects_incomplete_or_unbounded_restart(self):
         self.enable_alarms()
         self.plan["generation_alarms"]["allocation"] = "separate"
@@ -454,10 +491,12 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual([call.args[-1] for call in submit.call_args_list], ["alarm_watch"])
         self.plan["max_training_allocations"] = 3
         (directory / "training/checkpoint-step-000054/CHECKPOINT_COMPLETE").unlink()
-        with patch.object(pipeline, "srun_python"), patch.object(pipeline, "submit") as submit:
+        with patch.object(pipeline, "srun_python"), patch.object(pipeline, "live_jobs", return_value=[]), \
+                patch.object(pipeline, "submit") as submit:
             with self.assertRaisesRegex(ValueError, "checkpoint is incomplete"):
                 pipeline.execute(self.root / "plan.json", self.plan, self.arm, "s0", "train")
-        submit.assert_not_called()
+        # The failed allocation's watcher stopped, so the resume starts one; no continuation is queued.
+        self.assertEqual([call.args[-1] for call in submit.call_args_list], ["alarm_watch"])
 
 
 class EvaluationMergeTests(unittest.TestCase):

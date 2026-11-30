@@ -186,6 +186,13 @@ def submit(plan_path, plan, arm, stage, action, *, dependency=None, indices=None
     return job_id
 
 
+def live_jobs(name):
+    """This user's pending or running Slurm jobs with the given name."""
+    result = subprocess.run(["squeue", "--noheader", "--me", f"--name={name}", "--format=%i"],
+                            check=True, capture_output=True, text=True)
+    return result.stdout.split()
+
+
 def srun_python(script, arguments):
     command = ["srun", "--kill-on-bad-exit=1", "--cpu-bind=cores", "--gpu-bind=none", "--accel-bind=none",
                os.environ.get("COMPARISON_PYTHON", sys.executable),
@@ -206,6 +213,21 @@ def schedule_evaluation(plan_path, plan, arm, stage, *, split="validation", eval
     os.environ["COMPARISON_SPLIT"] = split
     array = submit(plan_path, plan, arm, stage, "evaluate", indices=range(count), evaluated_stage=evaluated_stage)
     submit(plan_path, plan, arm, stage, "merge", dependency=array, evaluated_stage=evaluated_stage)
+
+
+def publish_final_eval(panel_dir, export_dir):
+    """Log a complete panel's headline scores to the training run's W&B record.
+
+    W&B being unreachable never stops the curriculum: the gate decision, sealed
+    tests, and the next stage proceed, and the publisher can be rerun by hand.
+    """
+    if os.environ.get("PUBLISH_FINAL_EVAL", "1") != "1":
+        return
+    environment = {key: value for key, value in os.environ.items() if key != "WANDB_MODE"}
+    result = subprocess.run([sys.executable, str(ROOT / "scripts/publish_comparison_final_eval.py"),
+        "--metrics", str(Path(panel_dir) / "metrics.json"), "--export-dir", str(export_dir)], env=environment)
+    if result.returncode != 0:
+        print("W&B final-eval publish failed; rerun scripts/publish_comparison_final_eval.py", file=sys.stderr, flush=True)
 
 
 def _alarm_completion(directory, summary, settings, *, result=None):
@@ -331,11 +353,15 @@ def execute(plan_path, plan, arm, stage, action):
                       "training_directory": str(training.resolve()),
                       "job_id": os.environ["SLURM_JOB_ID"]}
             status_path = directory / "external_training_status.json"
+            prior = json.loads(status_path.read_text()) if status_path.is_file() else None
             write_json(status_path, status)
             try:
                 # One watcher chain follows this logical run across training
-                # allocations; each continuation must not start a second chain.
-                if previous is None:
+                # allocations; a queued continuation ("checkpointed") keeps it.
+                # A resume after an allocation that failed or died starts a new
+                # chain, since its watcher stopped with it, unless one is live.
+                if previous is None or (prior is None or prior.get("state") != "checkpointed") \
+                        and not live_jobs(f"cmp_{stage_method(arm, stage)}_alarm_watch"):
                     submit(plan_path, plan, arm, stage, "alarm_watch")
                 srun_python("scripts/train_sft_s0_zero3.py", arguments)
                 summary = json.loads(summary_path.read_text())
@@ -439,6 +465,8 @@ def execute(plan_path, plan, arm, stage, action):
             arguments += ["--merge"]
             subprocess.run([sys.executable, str(ROOT / "scripts/run_world_model_comparison_eval.py"), *map(str, arguments)], check=True)
             merge = json.loads((panel_dir / "merge_status.json").read_text())
+            if merge["complete"]:
+                publish_final_eval(panel_dir, selected_export(plan, arm, stage))
             if not merge["complete"]:
                 if len(list(panel_dir.glob("continuation-*.json"))) >= plan.get("max_evaluation_allocations", 32):
                     raise ValueError("Evaluation continuation limit reached")

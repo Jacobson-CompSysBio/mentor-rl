@@ -88,7 +88,19 @@ PY
 per_replica="${NODES_PER_REPLICA:-1}"
 mapfile -t nodes < <(scontrol show hostnames "${SLURM_JOB_NODELIST}")
 (( ${#nodes[@]} % per_replica == 0 )) || { echo "Node count must be a multiple of NODES_PER_REPLICA" >&2; exit 2; }
-replicas=$(( ${#nodes[@]} / per_replica ))
+# REPLICAS and REPLICA_LIST rerun chosen shards of an existing layout (say,
+# one replica whose node failed) on a smaller allocation; the layout is part of
+# each shard's identity, so REPLICAS must match it. By default every node runs.
+replicas="${REPLICAS:-$(( ${#nodes[@]} / per_replica ))}"
+if [[ -n "${REPLICA_LIST:-}" ]]; then
+  IFS=, read -ra selected <<< "${REPLICA_LIST}"
+else
+  mapfile -t selected < <(seq 0 $(( replicas - 1 )))
+fi
+for replica in "${selected[@]}"; do
+  [[ "${replica}" =~ ^[0-9]+$ ]] && (( replica < replicas )) || { echo "Replica ${replica} is outside 0..$(( replicas - 1 ))" >&2; exit 2; }
+done
+(( ${#selected[@]} * per_replica <= ${#nodes[@]} )) || { echo "Too few nodes for ${#selected[@]} replicas" >&2; exit 2; }
 arguments=(--config "config/world_model_${stage}_model_comparison.json" --method-id "${METHOD_ID:?}"
            --export-dir "${EXPORT_DIR}" --evaluated-stage "${evaluated_stage}" --split "${split}"
            --output-dir "${OUTPUT_DIR:?}" --replicas "${replicas}")
@@ -98,8 +110,9 @@ mkdir -p "${OUTPUT_DIR}"
 # One concurrent step per replica. Each step rendezvouses on its own first
 # node and port; a failed step ends only that replica (KillOnBadExit is per step).
 pids=()
-for (( replica = 0; replica < replicas; replica++ )); do
-  slice=("${nodes[@]:$(( replica * per_replica )):${per_replica}}")
+for index in "${!selected[@]}"; do
+  replica="${selected[${index}]}"
+  slice=("${nodes[@]:$(( index * per_replica )):${per_replica}}")
   log="logs/${SLURM_JOB_NAME}-${SLURM_JOB_ID}-replica-$(printf %04d "${replica}").log"
   MASTER_ADDR="${slice[0]}" MASTER_PORT="$(( 20000 + (SLURM_JOB_ID % 200) * 100 + replica ))" \
     srun --exclusive --kill-on-bad-exit=1 --nodes="${per_replica}" --ntasks="$(( 8 * per_replica ))" \
@@ -107,16 +120,27 @@ for (( replica = 0; replica < replicas; replica++ )); do
       --nodelist="$(IFS=,; echo "${slice[*]}")" --cpu-bind=cores --gpu-bind=none --accel-bind=none \
       "${COMPARISON_PYTHON}" scripts/world_model_comparison_runtime.py -- \
       "${COMPARISON_PYTHON}" scripts/run_world_model_comparison_eval.py "${arguments[@]}" \
-      --replica "${replica}" --run-seconds 5400 > "${log}" 2>&1 &
+      --replica "${replica}" --run-seconds "${RUN_SECONDS:-5400}" > "${log}" 2>&1 &
   pids+=($!)
 done
 failed=0
-for replica in "${!pids[@]}"; do
-  wait "${pids[$replica]}" || { echo "Replica ${replica} exited with status $?" >&2; failed=1; }
+for index in "${!pids[@]}"; do
+  wait "${pids[$index]}" || { echo "Replica ${selected[$index]} exited with status $?" >&2; failed=1; }
 done
 
 # Scores the panel when every shard is complete; otherwise merge_status.json
 # lists the replicas to rerun (completed rows resume from their shards).
 "${COMPARISON_PYTHON}" scripts/run_world_model_comparison_eval.py "${arguments[@]}" --merge
 cat "${OUTPUT_DIR}/merge_status.json"
+
+# A complete panel's headline scores join the training run's W&B record under
+# final_eval/<stage>_<split>/. W&B being unreachable does not fail the
+# evaluation, so jobs queued afterok on it still start; rerun the publisher by
+# hand then. PUBLISH_FINAL_EVAL=0 skips it (tiny or diagnostic runs).
+if [[ "${PUBLISH_FINAL_EVAL:-1}" == 1 && -f "${OUTPUT_DIR}/metrics.json" ]] \
+   && grep -q '"complete": true' "${OUTPUT_DIR}/merge_status.json"; then
+  env -u WANDB_MODE "${COMPARISON_PYTHON}" scripts/publish_comparison_final_eval.py \
+    --metrics "${OUTPUT_DIR}/metrics.json" --export-dir "${EXPORT_DIR}" \
+    || echo "W&B final-eval publish failed; rerun scripts/publish_comparison_final_eval.py" >&2
+fi
 exit "${failed}"
