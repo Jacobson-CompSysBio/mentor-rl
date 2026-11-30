@@ -175,6 +175,28 @@ const view = c.failuresView(failed, { family: "all", category: "all", order: "wo
 assert.ok(view.includes("25.00%") && view.includes('id="failures--s2-1-2"') && view.includes("edge") && !view.includes("S2.1.3"));
 const body = c.caseBody(failed, "S2.1.2");
 assert.ok(body.includes(".result.ids[]") && body.includes("only here") && body.includes("answer key") && body.includes("rows.jsonl"));
+// Models tab: one version's models with ± SE, the change from the first scored model, pending runs, and per-type dots.
+const modelGate = (correct, extra) => Object.assign({ run: "r", split: "test", passed: true, profile: "structured_95_v1",
+  history_policy: "retain_current_turn", thresholds: { structured_answer_accuracy: 0.95 }, groups: { by: "question type" },
+  structured: [correct, 100], structured_groups: { "S1.1.1": [correct, 100] } }, extra || {});
+const modelData = { stage: "S1", current: "v10", families: { "S1.1": { title: "Identity" } },
+  versions: [{ version: "v10", names: { "S1.1.1": "direct" }, summary: "Ten." }],
+  models: [
+    { version: "v10", model: "gpt-oss-120b", method: "LoRA r32", gate: modelGate(95), reasons: [], wandb: null },
+    { version: "v10", model: "gpt-oss-120b", method: "full fine-tune", gate: modelGate(98), reasons: [],
+      reference: "gpt-oss-120b LoRA r32", wandb: "jail-ai/mentor-sft/run-1" },
+    { version: "v10", model: "Inkling", method: "LoRA r32", gate: null, reasons: [], note: "Still training." },
+  ] };
+const models = c.modelsView(modelData, {});
+assert.ok(models.includes("95.00%") && models.includes("98.00%") && models.includes("+3.00 ± 2.59"), "rates, SE, and change");
+assert.ok(models.includes("pending") && models.includes("Still training.") && models.includes("2 of 3 models scored"));
+assert.ok(models.includes("https://wandb.ai/jail-ai/mentor-sft/runs/run-1"));
+assert.ok(models.includes("Structured accuracy by question type") && models.includes("direct"));
+assert.ok(!c.modelsView(modelData, { version: "v10", model: "gpt-oss-120b LoRA r32", compare: "none" }).includes("not compare directly"));
+const flagged = c.modelsView(Object.assign({}, modelData, { models: [modelData.models[0],
+  Object.assign({}, modelData.models[1], { reasons: ["the test panels differ"] })] }), {});
+assert.ok(flagged.includes("Not directly comparable with gpt-oss-120b LoRA r32: the test panels differ") && flagged.includes('<td class="num"><span class="muted">not comparable</span></td>'));
+assert.strictEqual(c.wandbLink(null), '<span class="muted">—</span>');
 """
 
 

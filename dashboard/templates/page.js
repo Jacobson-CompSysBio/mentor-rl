@@ -197,6 +197,120 @@ function typesView(data, state) {
   return html + catalogView(data);
 }
 
+// ---- Models tab ----
+
+const modelName = (m) => `${m.model} ${m.method}`;
+const structuredRate = (pair) => (pair ? pair[0] / pair[1] : null);
+
+function wandbLink(path) {
+  // entity/project/run-id, as the registry pins it, links to the run's W&B page.
+  const parts = (path || "").split("/");
+  return parts.length === 3
+    ? `<a href="https://wandb.ai/${parts.map(encodeURIComponent).join("/").replace(/\/([^/]+)$/, "/runs/$1")}" ` +
+      `target="_blank" rel="noopener">${esc(parts[2])}</a>` : '<span class="muted">—</span>';
+}
+
+function modelsView(data, state) {
+  // For one corpus version, every model the registry lists as trained on it:
+  // structured accuracy on the version's panel as a dot with its standard
+  // error, the change from the version's reference model, then accuracy by
+  // question type for one model with another as a lighter dot.
+  const listed = [...new Set(data.models.map((m) => m.version))];
+  const version = listed.includes(state.version) ? state.version
+    : listed.includes(data.current) ? data.current : listed[listed.length - 1];
+  const runs = data.models.filter((m) => m.version === version);
+  const scored = runs.filter((m) => m.gate && m.gate.structured);
+  const reference = scored[0] || null;
+  const overall = (m) => (m.gate ? m.gate.structured : null);
+  const shownRate = (pair) => (pair ? withSE(pair[0] / pair[1], pair[1]) : "—");
+  const marked = scored.find((m) => ["structured_answer_accuracy", "structured_accuracy"].some((k) => k in m.gate.thresholds));
+  const markKey = marked && ["structured_answer_accuracy", "structured_accuracy"].find((k) => k in marked.gate.thresholds);
+  const threshold = marked && { value: marked.gate.thresholds[markKey],
+    label: `${marked.gate.profile || "gate"} ${rate(marked.gate.thresholds[markKey])}` };
+  const status = (m) => (!m.gate ? "pending" : `${m.gate.split} · ${verdict(m.gate)}`);
+  const tipOf = (m) => `${modelName(m)} on ${data.stage} ${version}\n` + (m.gate
+    ? `${shownRate(overall(m))}${overall(m) ? ` of ${number(overall(m)[1])} ${m.gate.split} rows` : ""}\n` +
+      `${verdict(m.gate)} · ${m.gate.run}\n${m.gate.profile || "no profile"} · history ${m.gate.history_policy}` +
+      (m.reasons.length ? `\nnot directly comparable with ${m.reference}: ${m.reasons.join("; ")}` : "")
+    : "no finished evaluation yet") + (m.note ? `\n${m.note}` : "");
+  const groups = [{ title: `${data.stage} ${version}`, note: `${number(scored.length)} of ${number(runs.length)} models scored`,
+    rows: runs.map((m) => {
+      const pair = overall(m);
+      return { label: m.model, sublabel: `${m.method} · ${status(m)}`, value: structuredRate(pair),
+        se: pair ? stderr(pair[0] / pair[1], pair[1]) : null, tip: tipOf(m) };
+    }) }];
+  const versionRecord = data.versions.find((v) => v.version === version);
+  let html = `<h2>Models trained on ${esc(data.stage)} ${esc(version)}</h2>` +
+    (listed.length > 1 ? `<p class="controls"><label>Corpus version ${select("version", listed.map((x) => [x, x]), version)}</label></p>` : "") +
+    (versionRecord && versionRecord.summary ? `<p class="muted small">${esc(version)}: ${inline(versionRecord.summary)}</p>` : "") +
+    barRows({ groups, threshold, series: { value: "structured accuracy" }, label: `Structured accuracy by model on ${data.stage} ${version}` }) +
+    '<div class="table-wrap"><table class="changelog"><thead><tr><th>Model</th><th>Method</th><th>Run</th>' +
+    '<th class="num">Structured accuracy ± SE</th>' +
+    (reference ? `<th class="num">vs ${esc(modelName(reference))}, pts ± SE</th>` : "") +
+    "<th>Gate</th><th>W&amp;B</th><th>Notes</th></tr></thead><tbody>" +
+    runs.map((m) => {
+      const pair = overall(m);
+      // A change is shown only between runs that compare directly.
+      const moved = !(pair && reference && m !== reference) ? "—"
+        : m.reasons.length ? '<span class="muted">not comparable</span>' : pairChange(reference.gate.structured, pair);
+      const notes = [m.note ? esc(m.note) : "", m.reasons.length
+        ? `<span class="warn">Not directly comparable with ${esc(m.reference)}: ${esc(m.reasons.join("; "))}.</span>` : ""]
+        .filter(Boolean).join("<br>");
+      return `<tr><td><b>${esc(m.model)}</b></td><td>${esc(m.method)}</td>` +
+        `<td>${m.gate ? `<span class="mono small">${esc(m.gate.run)}</span><br><span class="small muted">${esc(m.gate.split)} panel</span>`
+          : '<span class="muted">pending</span>'}</td>` +
+        `<td class="num">${pair ? headline(pair[0] / pair[1], pair[1]) : "—"}</td>` +
+        (reference ? `<td class="num">${m === reference ? '<span class="muted">reference</span>' : moved}</td>` : "") +
+        `<td>${m.gate ? `<span class="${m.gate.passed ? "ok" : "bad"}">${verdict(m.gate)}</span>` : '<span class="muted">—</span>'}</td>` +
+        `<td>${wandbLink(m.wandb)}</td><td class="small">${notes}</td></tr>`;
+    }).join("") + "</tbody></table></div>" +
+    '<p class="muted small">Structured accuracy leaves out free-text summaries and explanations. ' +
+    "± is one standard error, √(p(1−p)/n), over the run's panel rows; it covers which rows the panel drew, " +
+    "not differences between training runs, and it is 0 at 0% and 100%. The change from the reference uses the " +
+    "unpaired error of a difference; both runs score the same rows, so the true error is somewhat smaller.</p>";
+  if (!scored.length) return html;
+
+  // Accuracy by question type (by question family in S0) for one model, with another as a lighter dot.
+  const model = scored.find((m) => modelName(m) === state.model) || scored[scored.length - 1];
+  const others = scored.filter((m) => m !== model);
+  const compareTo = state.compare === "none" ? null
+    : others.find((m) => modelName(m) === state.compare) || (model === reference ? others[0] : reference) || null;
+  const byType = model.gate.groups.by === "question type";
+  const pairOf = (m, name) => (m && m.gate.structured_groups[name]) || null;
+  const names = Object.keys(model.gate.structured_groups).filter((name) => pairOf(model, name)).sort(typeOrder);
+  const families = {};
+  for (const name of names) (families[byType ? familyOf(name) : data.stage] = families[byType ? familyOf(name) : data.stage] || []).push(name);
+  const typeGroups = Object.entries(families).map(([family, members]) => ({
+    title: byType ? `${family} ${(data.families[family] || {}).title || ""}` : `${data.stage} question families`,
+    rows: members.map((name) => {
+      const mine = pairOf(model, name), theirs = pairOf(compareTo, name);
+      const sublabel = byType ? (versionRecord && versionRecord.names[name]) || "" : (data.families[name] || {}).title || "";
+      const step = theirs ? `\n${modelName(model)} − ${modelName(compareTo)}: ${pairChange(theirs, mine)} pts` : "";
+      return { label: name, sublabel, value: structuredRate(mine), se: stderr(mine[0] / mine[1], mine[1]),
+        compare: structuredRate(theirs),
+        tip: `${name} ${sublabel}\n${modelName(model)}: ${shownRate(mine)} of ${number(mine[1])} rows` +
+          (compareTo ? `\n${modelName(compareTo)}: ${shownRate(theirs)}${step}` : "") };
+    }),
+  }));
+  const options = scored.map((m) => [modelName(m), modelName(m)]);
+  html += `<h2>Structured accuracy by ${model.gate.groups.by}</h2>` +
+    `<p class="controls"><label>Model ${select("model", options, modelName(model))}</label> ` +
+    `<label>Compare with ${select("compare", [["none", "none"], ...options.filter(([name]) => name !== modelName(model))],
+      compareTo ? modelName(compareTo) : "none")}</label></p>` +
+    (compareTo && compareTo.reasons.concat(model.reasons).length
+      ? `<p class="warn small">These two runs do not compare directly: ${esc([...new Set(compareTo.reasons.concat(model.reasons))].join("; "))}.</p>` : "") +
+    barRows({ groups: typeGroups, threshold, series: { value: modelName(model), compare: compareTo && modelName(compareTo) },
+      label: `Structured accuracy by ${model.gate.groups.by}, ${modelName(model)}` }) +
+    (threshold ? '<p class="muted small">The gate applies its pass mark to the overall rate; per-type rates are diagnostics.</p>' : "") +
+    '<details class="table-view"><summary>Show every model as a table</summary><div class="table-wrap"><table>' +
+    `<thead><tr><th>${byType ? "Type" : "Family"}</th>` +
+    scored.map((m) => `<th class="num">${esc(modelName(m))} ± SE</th>`).join("") + "</tr></thead><tbody>" +
+    names.map((name) => `<tr><td class="mono">${esc(name)}</td>` +
+      scored.map((m) => `<td class="num">${shownRate(pairOf(m, name))}</td>`).join("") + "</tr>").join("") +
+    "</tbody></table></div></details>";
+  return html;
+}
+
 function catalogView(data) {
   // Every question family and type, with its description, rows, and gold outcomes in one version.
   const v = data.versions.find((x) => x.version === data.current && x.gold.length) ||
@@ -354,6 +468,16 @@ function start() {
     typesState[event.target.name] = event.target.value;
     panel("types").innerHTML = typesView(data, typesState);
   });
+  if (data.models.length) {
+    const modelsState = {};
+    panel("models").innerHTML = modelsView(data, modelsState);
+    panel("models").addEventListener("change", (event) => {
+      // A new version starts from its own reference model.
+      if (event.target.name === "version") { delete modelsState.model; delete modelsState.compare; }
+      modelsState[event.target.name] = event.target.value;
+      panel("models").innerHTML = modelsView(data, modelsState);
+    });
+  }
   panel("tools").innerHTML = toolsView(data);
   panel("sources").innerHTML = sourcesView(data);
   if (data.failures) wireFailures(data, panel("failures"));
@@ -468,7 +592,7 @@ function start() {
 if (typeof module !== "undefined") {
   module.exports = {
     accuracyBasis, anchor, barRows, binRates, blocks, caseBody, catalogView, change, changelogView, columnChart, diffOps,
-    distributionView, failedCases, headline, histogram, stderr, withSE,
+    distributionView, failedCases, headline, histogram, modelsView, stderr, wandbLink, withSE,
     failuresView, fullRow, pairView, pretty, rowsJson, sharedView, slug, sortByAccuracy, sourcesView, splitsView,
     toolText, toolsView, tracesMarkdown, turnRows, typesView, versionView, versionsView, wordDiff,
   };

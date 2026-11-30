@@ -11,6 +11,9 @@ of versions, and its tabs show:
 - Versions: a gate-rate chart and every version's change and gate results;
 - Question types: accuracy by question type, a histogram of how those
   accuracies spread, and what each type asks;
+- Models, when the registry lists models: for one corpus version, each
+  model's structured accuracy on that version's panel, overall and by
+  question type, with its W&B run;
 - Failures, when failures.py has collected them: where the held-out answers
   of the current version go wrong, by field, category, and case;
 - Tools and Raw data sources: the tool reference and every file the stage
@@ -142,9 +145,34 @@ def stage_data(stage: dict, data: Path) -> dict | None:
     if failures_path.is_file():
         failures = {**json.loads(failures_path.read_text()), "version": current}
     return {"stage": label, "current": current, "versions": versions, "available": available,
+            "models": model_runs(stage, versions),
             "pairs": pairs, "notes": notes, "default": default,
             "families": text["families"], "type_text": text["types"], "tools": tools,
             "sources": facts.sources(stage), "failures": failures}
+
+
+def model_runs(stage: dict, versions: list[dict]) -> list[dict]:
+    """Each model trained on a version of this stage, with its scored run.
+
+    The registry pins one entry per model (models: in stages.yaml): its corpus
+    version, model, training method, report, and W&B run. An entry without a
+    report is a planned or unfinished run and shows as pending. Within a
+    version, each scored run is checked against the first scored one, its
+    reference, so the page notes any run that does not compare directly.
+    """
+    on_disk = {version["version"] for version in versions}
+    runs, references = [], {}
+    for entry in stage.get("models", []):
+        gate = gate_info(entry.get("report"), entry.get("test_config"))
+        run = {key: entry.get(key) for key in ("version", "model", "method", "note", "wandb")}
+        run.update(gate=gate, on_disk=entry["version"] in on_disk, reference=None, reasons=[])
+        if gate:
+            reference = references.setdefault(entry["version"], run)
+            if reference is not run:
+                run["reference"] = f"{reference['model']} {reference['method']}"
+                run["reasons"] = comparability(reference["gate"], gate)
+        runs.append(run)
+    return runs
 
 
 def embed(value) -> Markup:
@@ -166,7 +194,8 @@ def render(registry: Path, data: Path, out: Path) -> None:
             continue
         name = stage["stage"]
         context = dict(stage=stage, versions=page_data["available"], compare=bool(page_data["pairs"]),
-                       failures=bool(page_data["failures"]), data=embed(page_data), script=script)
+                       failures=bool(page_data["failures"]), models=bool(page_data["models"]),
+                       data=embed(page_data), script=script)
         target = out / "stages" / f"{name}.html"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(env.get_template("stage.html.j2").render(home="../index.html", **context),
