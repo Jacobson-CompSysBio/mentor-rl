@@ -1,0 +1,176 @@
+{
+  "schema_version": "mentor-rl-curriculum-model-comparison-v1",
+  "status": "implemented_pending_gpu_smoke",
+  "baseline_config": "config/world_model_s1_120b_training_v10_32n.json",
+  "initialization": "previous_stage_export",
+  "shared_settings": {
+    "global_batch_size": 184,
+    "num_train_epochs": 1,
+    "max_length": 4096,
+    "seed": 900913,
+    "loss_contract": "multiplex_sft_v3",
+    "lr_scheduler_type": "cosine",
+    "warmup_ratio": 0.03,
+    "weight_decay": 0,
+    "max_grad_norm": 1,
+    "precision": "bf16",
+    "reasoning_effort": "low",
+    "truncation_allowed": false,
+    "packing": false,
+    "checkpoint_selection": "validation_only",
+    "sealed_test": "after_validation_gate_passes",
+    "warmup_rounding": "ceil",
+    "checkpoint_policy": "best_validation_and_final",
+    "activation_checkpointing": "reentrant_with_routing_check_v1",
+    "activation_checkpointing_overrides": {
+      "gpt_oss_120b": "reentrant_with_routing_replay_v2"
+    },
+    "recovery_checkpoint": {
+      "interval_seconds": 1200,
+      "keep": 2,
+      "save_first_update": true
+    },
+    "optimizer": "AdamW",
+    "adam_betas": [
+      0.9,
+      0.999
+    ],
+    "adam_epsilon": 1e-08,
+    "inkling_full_expert_backward": "bounded_tensor_gradients_v1",
+    "final_batch_policy": "pad_zero_weight"
+  },
+  "models": {
+    "gpt_oss_120b": {
+      "path": "../models/gpt-oss-120b-bf16",
+      "model_type": "gpt_oss",
+      "reasoning_field": "thinking",
+      "config_sha256": "8760a655ceb653e953eba13d8e0d68ba1dcb98b78a2444e155394643e5775fdb",
+      "index_sha256": "d0e10a3e2c523dc05bde5c6fc2235b5dd88e3f366329d3b97793ad4c6b854ab8"
+    },
+    "inkling": {
+      "path": "../models/Inkling-BF16",
+      "model_type": "inkling_mm_model",
+      "reasoning_field": "reasoning_content",
+      "config_sha256": "58720f145bcecef9a7ab2b419ab346e7c634af8d2f3e7362e900d00f789ea46c",
+      "index_sha256": "6bdebc2a928b1be96e1666b40704a4222ee0c764c2611247bb8ad4d485ea9a97"
+    }
+  },
+  "arms": [
+    {
+      "method_id": "oss120b-s1-lora-r32",
+      "model": "gpt_oss_120b",
+      "mode": "lora",
+      "implementation": "zero3",
+      "learning_rate": 0.0001,
+      "lora": {
+        "rank": 32,
+        "alpha": 64,
+        "dropout": 0,
+        "targets": [
+          "q_proj",
+          "k_proj",
+          "v_proj",
+          "o_proj"
+        ]
+      },
+      "proposed_topology": {
+        "tp": 8,
+        "pp": 1,
+        "dp": 184,
+        "micro_batch_size": 1,
+        "gradient_accumulation_steps": 1,
+        "zero_stage": 3
+      },
+      "parent_method_id": "oss120b-s0-lora-r32"
+    },
+    {
+      "method_id": "oss120b-s1-full",
+      "model": "gpt_oss_120b",
+      "mode": "full",
+      "implementation": "zero3",
+      "learning_rate": 1e-05,
+      "lora": null,
+      "proposed_topology": {
+        "tp": 8,
+        "pp": 1,
+        "dp": 184,
+        "micro_batch_size": 1,
+        "gradient_accumulation_steps": 1,
+        "zero_stage": 3
+      },
+      "parent_method_id": "oss120b-s0-full"
+    },
+    {
+      "method_id": "inkling-s1-lora-r32",
+      "model": "inkling",
+      "mode": "lora",
+      "implementation": "zero3",
+      "learning_rate": 0.0001,
+      "lora": {
+        "rank": 32,
+        "alpha": 64,
+        "dropout": 0,
+        "targets": [
+          "q_proj",
+          "k_proj",
+          "v_proj",
+          "o_proj"
+        ]
+      },
+      "proposed_topology": {
+        "tp": 8,
+        "pp": 1,
+        "dp": 184,
+        "micro_batch_size": 1,
+        "gradient_accumulation_steps": 1,
+        "zero_stage": 3
+      },
+      "parent_method_id": "inkling-s0-lora-r32"
+    },
+    {
+      "method_id": "inkling-s1-full",
+      "model": "inkling",
+      "mode": "full",
+      "implementation": "zero3",
+      "learning_rate": 1e-05,
+      "lora": null,
+      "proposed_topology": {
+        "tp": 8,
+        "pp": 1,
+        "dp": 184,
+        "micro_batch_size": 1,
+        "gradient_accumulation_steps": 1,
+        "zero_stage": 3
+      },
+      "parent_method_id": "inkling-s0-full"
+    }
+  ],
+  "baseline_config_sha256": "125fefe6c5be0260979adffc7054c79734fe51ea283f7a676556981f7b1eb677",
+  "trainer": "scripts/train_sft_s0_zero3.py",
+  "zero3": {
+    "offload_optimizer": true,
+    "reduce_bucket_size": 8000000,
+    "prefetch_bucket_size": 0,
+    "param_persistence_threshold": 0,
+    "max_live_parameters": 50000000,
+    "sub_group_size": 50000000,
+    "overlap_comm": false
+  },
+  "tested_stack": {
+    "torch": "2.8.0",
+    "transformers": "5.14.0",
+    "deepspeed": "0.18.0",
+    "peft": "0.19.1"
+  },
+  "cache_root": "data/world_model_v4/cache/s1_model_comparison_zero3",
+  "output_root": "data/world_model_v4/checkpoints/s1_model_comparison_zero3",
+  "stage": "s1",
+  "corpus_version": "v10",
+  "parent_stage": "s0",
+  "hyperparameter_rationale": {
+    "epochs_and_context": "Use the published stage recipe for corpus exposure count and context length.",
+    "global_batch_size": "Match all comparison arms at 1024 examples per optimizer update; this differs from the historical LoRA reference and is not an exact reproduction.",
+    "learning_rates": "Use 1e-4 for attention LoRA and 1e-5 for full fine-tuning consistently across comparison stages.",
+    "partial_final_batch": "Keep every corpus row once per epoch and assign zero weight to synchronization padding."
+  }
+}

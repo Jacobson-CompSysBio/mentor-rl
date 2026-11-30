@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+from dashboard import diff
 from dashboard.diff import compare, scan, type_names
 from dashboard.gates import comparability
 
@@ -65,6 +66,22 @@ def test_compare_asks_for_older_rows_that_are_not_gold_there(tmp_path):
     assert needed == {"b"}
 
 
+def test_compare_pairs_a_shared_row_when_the_newer_gold_row_is_new(tmp_path):
+    # v2's first row for this outcome (n) is new, but v2 also has the edited
+    # row b, which v1 has too: the pair shows b, so its words can be marked.
+    old = version(tmp_path / "v1", [row("b", "old words")])
+    new = version(tmp_path / "v2", [row("n", "added"), row("b", "new words")])
+    record, needed = run(old, new)
+    assert [(t["state"], t["old"], t["new"]) for t in record["traces"]] == [("edited", "b", "b")]
+    assert needed == set()
+    # With no shared row of that outcome, the new row is still shown as regenerated.
+    record, _ = run(version(tmp_path / "v3", [row("c", "old")]), version(tmp_path / "v4", [row("n", "added")]))
+    assert [(t["state"], t["old"], t["new"]) for t in record["traces"]] == [("regenerated", "c", "n")]
+    # An unchanged shared row is not used: it would hide that the outcome was regenerated.
+    record, _ = run(version(tmp_path / "v5", [row("s", "same")]), version(tmp_path / "v6", [row("n", "added"), row("s", "same")]))
+    assert [(t["state"], t["old"], t["new"]) for t in record["traces"]] == [("regenerated", "s", "n")]
+
+
 def test_single_file_corpus_and_fact_kind_names(tmp_path):
     # S0 has no component folders, and names its types by fact kind and input variant.
     root = tmp_path / "s0"
@@ -79,7 +96,7 @@ def test_single_file_corpus_and_fact_kind_names(tmp_path):
 
 
 def test_rows_without_a_source_trace_use_their_question_family(tmp_path):
-    # S2 rows name their type only by question_family.
+    # S2 pilot rows name their type only by question_family.
     root = tmp_path / "s2"
     root.mkdir()
     s2_row = row("e", "edge")
@@ -89,6 +106,36 @@ def test_rows_without_a_source_trace_use_their_question_family(tmp_path):
     (root / "manifest.json").write_text(json.dumps({"files": {}}))
     found = scan({"version": "v1", "corpus_root": str(root)})
     assert found["types"] == {"e": "S2.1.single_edge"}
+
+
+def test_s2_skips_replay_rows_and_keeps_each_family_prompt(tmp_path, monkeypatch):
+    # An S2 row names its catalog case, and each family has its own system prompt.
+    # Replay rows copied from earlier stages name their source_stage and are skipped.
+    root = tmp_path / "s2"
+    root.mkdir()
+    rows = []
+    for row_id, case, prompt in (("e1", "S2.1.1", "edges"), ("e2", "S2.1.2", "edges"), ("p1", "S2.11.1", "paths")):
+        s2_row = row(row_id, "check")
+        s2_row["messages"][0]["content"] = prompt
+        s2_row["metadata"] = {"question_family": case.rsplit(".", 1)[0], "catalog_case_id": case}
+        rows.append(s2_row)
+    replay = row("r", "lookup")
+    replay["metadata"]["source_stage"] = "S1"
+    # Rows are shuffled: the S2.11 row comes first, but prompts list in catalog order.
+    (root / "train.jsonl").write_text("".join(json.dumps(r) + "\n" for r in [rows[2], replay, *rows[:2]]))
+    (root / "manifest.json").write_text(json.dumps({"files": {}}))
+    found = scan({"version": "v1", "corpus_root": str(root)})
+    assert found["types"] == {"p1": "S2.11.1", "e1": "S2.1.1", "e2": "S2.1.2"}
+    assert [(p["system_prompt"], p["families"]) for p in found["prompts"]] == [("edges", ["S2.1"]), ("paths", ["S2.11"])]
+    assert found["prompt_of"] == {"p1": 1, "e1": 0, "e2": 0}
+
+    catalog = tmp_path / "S2-question-classes.md"
+    catalog.write_text("### S2.1.1: Edge present (direct)\n\nText.\n\n### S2.11.1: No path (direct)\n")
+    monkeypatch.setattr(diff, "S2_CATALOG", catalog)
+    diff.s2_case_names.cache_clear()
+    names = type_names(list(found["gold"].values()))
+    diff.s2_case_names.cache_clear()
+    assert names == {"S2.1.1": "Edge present (direct)", "S2.1.2": "S2.1", "S2.11.1": "No path (direct)"}
 
 
 def gate(**changes):

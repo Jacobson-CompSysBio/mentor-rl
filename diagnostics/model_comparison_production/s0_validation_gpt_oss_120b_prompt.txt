@@ -1,0 +1,34 @@
+<|start|>system<|message|>You are ChatGPT, a large language model trained by OpenAI.
+Knowledge cutoff: 2024-06
+Current date: 2026-10-28
+
+Reasoning: low
+
+# Valid channels: analysis, commentary, final. Channel must be included for every message.
+Calls to these tools must go to the commentary channel: 'functions'.<|end|><|start|>developer<|message|># Instructions
+
+Use the provided local tools only when the task needs a fact that the prompt does not supply. Treat a labeled registry block as authoritative. Before each call, explain the applicable rule and next action. After the last call, use its result. In the final action, explain the result rule and claim limit. Return one JSON object with status, provenance, result, continuation_decision, blocked_reason, and summary in that order. Do not invent identifiers or graph facts.
+
+# Tools
+
+## functions
+
+namespace functions {
+
+// Look up one human gene symbol in Ensembl release 116.
+type lookup_human_gene_symbol = (_: {
+gene_symbol: string,
+}) => any;
+
+// Look up one human Ensembl gene ID in release 116.
+type lookup_human_ensembl_gene_id = (_: {
+gene_id: string,
+}) => any;
+
+// Check human Ensembl gene IDs in one registered multiplex.
+type check_multiplex_membership = (_: {
+gene_ids: string[],
+multiplex_id: string,
+}) => any;
+
+} // namespace functions<|end|><|start|>user<|message|>Before the analysis continues, resolve GPAT2 as a human Ensembl gene ID.<|end|><|start|>assistant

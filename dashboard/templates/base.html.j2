@@ -5,7 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{% endblock %}</title>
 <style>
+/* Light palette first; the dark one follows the OS setting unless a host such as
+   claude.ai sets data-theme on the root, which wins either way. */
 :root {
+  color-scheme: light;
   --bg: #f7f7f5; --surface: #ffffff; --text: #1d2026; --muted: #626a75; --line: #e1e3e6;
   --chip: #eef0f2; --accent: #2f5bd3; --ok: #17733a; --bad: #a12626; --warn-bg: #fff4dc;
   --warn-text: #6b4a00; --del-bg: #fbe3e3; --del-text: #8f1d1d; --ins-bg: #dcf3e3; --ins-text: #12602b;
@@ -14,12 +17,20 @@
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --bg: #121418; --surface: #1a1d22; --text: #e6e8eb; --muted: #9aa3ae; --line: #2c3138;
     --chip: #23272e; --accent: #8fb0ff; --ok: #7fd49a; --bad: #ff9b9b; --warn-bg: #3a2f14;
     --warn-text: #f3d48c; --del-bg: #4a1f23; --del-text: #ffb7b7; --ins-bg: #183a26; --ins-text: #a3e6b6;
     --series-1: #3987e5; --series-2: #d95926; --grid: #2c2c2a; --axis: #383835; --ink-2: #c3c2b7;
   }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #121418; --surface: #1a1d22; --text: #e6e8eb; --muted: #9aa3ae; --line: #2c3138;
+  --chip: #23272e; --accent: #8fb0ff; --ok: #7fd49a; --bad: #ff9b9b; --warn-bg: #3a2f14;
+  --warn-text: #f3d48c; --del-bg: #4a1f23; --del-text: #ffb7b7; --ins-bg: #183a26; --ins-text: #a3e6b6;
+  --series-1: #3987e5; --series-2: #d95926; --grid: #2c2c2a; --axis: #383835; --ink-2: #c3c2b7;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -62,8 +73,13 @@ details > summary { cursor: pointer; font-size: 14px; }
   border: 1px solid var(--line); background: var(--bg); color: var(--text); }
 .side-label { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .downloads { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
-.downloads button { font: inherit; color: var(--accent); background: none; border: 0; padding: 0;
+button.link { font: inherit; color: var(--accent); background: none; border: 0; padding: 0;
   text-decoration: underline; cursor: pointer; }
+button.link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.section-tools { font-size: 12px; font-weight: 400; margin-left: 10px; white-space: nowrap; }
+/* In a claude.ai artifact, downloads wait for its downloads capability and hide without it. */
+.saves-pending .downloads, .saves-off .downloads { display: none; }
+.save-status:empty { display: none; }
 .toggle { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; margin: 0 0 12px; cursor: pointer; }
 .small { font-size: 13px; }
 .chips a.unchanged { color: var(--muted); }
@@ -90,6 +106,13 @@ ins { background: var(--ins-bg); color: var(--ins-text); text-decoration: none; 
 .stage { display: block; text-align: center; padding: 22px 0; border-radius: 10px; border: 1px solid var(--line);
   background: var(--surface); color: var(--accent); font: 600 22px var(--sans); text-decoration: none; }
 .stage.off { color: var(--muted); background: transparent; border-style: dashed; cursor: default; }
+/* The reader's guide on the index, from dashboard/notes/readme.md */
+.readme { max-width: 72ch; margin-top: 40px; scroll-margin-top: 12px; }
+.readme h2 { margin-top: 0; }
+.readme h3 { font-size: 15px; margin: 24px 0 6px; }
+.readme ul { padding-left: 20px; margin: 0; }
+.readme li { margin: 6px 0; }
+.readme p { margin: 0 0 10px; }
 @media (max-width: 720px) {
   .versions { grid-template-columns: 1fr; }
   .versions .arrow { display: none; }
@@ -143,9 +166,14 @@ table.splits tr.changed td { background: var(--warn-bg); }
 .bar-label { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .track { position: relative; height: 24px; border-left: 1px solid var(--axis); border-right: 1px solid var(--grid);
   background-image: linear-gradient(to right, var(--grid) 1px, transparent 1px); background-size: 25% 100%; }
-.fill { position: absolute; left: 0; top: 5px; height: 14px; background: var(--series-1); border-radius: 0 4px 4px 0; }
-.dot { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%;
-  background: var(--series-2); box-shadow: 0 0 0 2px var(--bg); }
+/* Dot plot: a hairline guide per row; the value is a dot with a surface ring on top,
+   and the compare value a half-transparent dot beneath it, so overlaps stay readable */
+.track.points::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--grid); }
+.pt { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; z-index: 3;
+  background: var(--series-1); box-shadow: 0 0 0 2px var(--bg); }
+.chart.bars .bar-row:hover .pt, .chart.bars .bar-row:focus .pt { box-shadow: 0 0 0 2px var(--chip); }
+.dot { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; z-index: 1;
+  background: var(--series-2); opacity: .5; }
 .thr { position: absolute; top: 0; bottom: 0; border-left: 1.5px dashed var(--ink-2); }
 .bar-value { font-size: 12px; text-align: right; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .bar-row.axis { min-height: 18px; }
@@ -154,9 +182,40 @@ table.splits tr.changed td { background: var(--warn-bg); }
 .bar-group-title { font-weight: 600; font-size: 13px; margin: 14px 0 4px; }
 .legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: var(--ink-2); margin-bottom: 6px; }
 .key { display: inline-block; vertical-align: middle; margin-right: 6px; }
-.key.bar { width: 16px; height: 10px; background: var(--series-1); border-radius: 0 3px 3px 0; }
-.key.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--series-2); }
+.key.pt { width: 10px; height: 10px; border-radius: 50%; background: var(--series-1); }
+.key.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--series-2); opacity: .5; }
 .key.thr { width: 0; height: 12px; border-left: 1.5px dashed var(--ink-2); }
+/* Whiskers: plus and minus one standard error, a hairline with end caps in secondary ink */
+.col-err { position: absolute; left: 50%; width: 9px; transform: translateX(-50%); z-index: 1; pointer-events: none;
+  border-top: 1.5px solid var(--ink-2); border-bottom: 1.5px solid var(--ink-2);
+  background: linear-gradient(var(--ink-2), var(--ink-2)) center / 1.5px 100% no-repeat; }
+.bar-err { position: absolute; top: 7px; height: 10px; z-index: 2; pointer-events: none;
+  border-left: 1.5px solid var(--ink-2); border-right: 1.5px solid var(--ink-2);
+  background: linear-gradient(var(--ink-2), var(--ink-2)) center / 100% 1.5px no-repeat; }
+.key.err { width: 14px; height: 9px; border-left: 1.5px solid var(--ink-2); border-right: 1.5px solid var(--ink-2);
+  background: linear-gradient(var(--ink-2), var(--ink-2)) center / 100% 1.5px no-repeat; }
+.se { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.tile-value .se { font-size: 13px; font-weight: 400; }
+.col-se { display: block; text-align: center; font-size: 10px; color: var(--muted); }
+/* Histogram: how many question types fall in each rate bin, on the bars' 0-100% axis */
+h3.sub { margin: 28px 0 6px; }
+.chart.hist .axis-title { margin: 8px 0 10px 44px; font-size: 11px; color: var(--muted); }
+.chart.hist .plot { position: relative; height: 180px; margin: 0 16px 0 44px; border-bottom: 1px solid var(--axis); }
+.hist-bins { position: absolute; inset: 0; }
+.hist-bin { position: absolute; top: 0; bottom: 0; }
+.hist-bin:hover, .hist-bin:focus { background: var(--chip); }
+.hist-bar { position: absolute; bottom: 0; left: 1px; right: 1px; background: var(--series-1); border-radius: 4px 4px 0 0; }
+.hist-bin:hover .hist-bar, .hist-bin:focus .hist-bar { filter: brightness(1.15); }
+.hist-step { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: 1; }
+.hist-step polyline { fill: none; stroke: var(--series-2); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.vthreshold { position: absolute; top: 0; bottom: 0; border-left: 1.5px dashed var(--ink-2); z-index: 2; pointer-events: none; }
+.vthreshold span { position: absolute; right: 4px; top: -18px; font-size: 11px; color: var(--ink-2); background: var(--bg);
+  padding: 0 3px; white-space: nowrap; }
+.hist-x { position: relative; height: 18px; margin: 4px 16px 0 44px; }
+.hist-x span { position: absolute; transform: translateX(-50%); font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.key.hist { width: 10px; height: 12px; background: var(--series-1); border-radius: 3px 3px 0 0; }
+.key.step { width: 16px; height: 0; border-top: 2px solid var(--series-2); }
+.spread { margin: 4px 0 0; font-size: 13px; color: var(--ink-2); }
 .tooltip { position: fixed; z-index: 50; max-width: 340px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--surface); color: var(--text); font-size: 12px; white-space: pre-line; pointer-events: none;
   box-shadow: 0 4px 16px rgba(0, 0, 0, .14); }
@@ -176,6 +235,8 @@ table.sources code { overflow-wrap: anywhere; }
   .chart.bars .bar-row { grid-template-columns: minmax(0, 1fr) 52px; row-gap: 2px; }
   .chart.bars .bar-label { grid-column: 1 / -1; }
   .chart.columns .plot, .col-labels { margin-left: 38px; margin-right: 0; }
+  .chart.hist .plot, .hist-x { margin-left: 38px; margin-right: 12px; }
+  .chart.hist .axis-title { margin-left: 38px; }
   .col-label, .col-value { font-size: 10px; }
 }
 </style>

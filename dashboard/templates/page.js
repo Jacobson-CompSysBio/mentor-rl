@@ -5,6 +5,10 @@
 const METRICS = {
   structured_answer_accuracy: "Structured answer accuracy", status_exact: "status exact", result_exact: "result exact",
   continuation_decision_exact: "decision exact", exact_tool_argument: "tool argument exact", structured_json_valid: "valid JSON",
+  // S2 reports.
+  structured_accuracy: "Structured accuracy", status_accuracy: "status", result_accuracy: "result",
+  continuation_decision_accuracy: "decision", provenance_accuracy: "provenance",
+  blocked_reason_presence_accuracy: "blocker presence", exact_tool_calls: "exact tool calls", valid_trajectory: "valid trajectory",
 };
 const NORMALIZES = {
   trim_spaces: "trims spaces", ignore_case: "ignores case", strip_numeric_version_suffix: "strips a numeric `.N` version suffix",
@@ -31,7 +35,8 @@ function changelogView(data, shown) {
       : '<span class="muted">no gate run</span>';
     const summary = v.summary ? inline(v.summary) : '<span class="muted">no summary yet</span>';
     const change = v.description ? `<details><summary>${summary}</summary><p>${inline(v.description)}</p></details>` : summary;
-    const rates = shown.map((name) => `<td class="num">${v.gate && name in v.gate.metrics ? rate(v.gate.metrics[name]) : "—"}</td>`).join("");
+    const rates = shown.map((name) => `<td class="num">${!(v.gate && name in v.gate.metrics) ? "—"
+      : rate(v.gate.metrics[name]) + (v.gate.rows ? `<br><span class="se">± ${points(stderr(v.gate.metrics[name], v.gate.rows))}</span>` : "")}</td>`).join("");
     return `<tr><td><b>${esc(v.version)}</b>${v.version === data.current ? ' <span class="small muted">current</span>' : ""}</td>` +
       `<td>${change}</td><td>${v.gold.length ? `${v.gold.length} gold traces` : '<span class="muted">not on disk</span>'}</td>` +
       `<td>${gate}</td>${rates}</tr>`;
@@ -56,14 +61,18 @@ function versionsView(data, metric) {
     };
     const items = data.versions.map((v) => {
       const value = v.gate && chosen in v.gate.metrics ? v.gate.metrics[chosen] : null;
+      const rows = value === null ? null : v.gate.rows;
       const tip = value === null ? `${v.version}: ${v.gate ? "this report has no such rate" : "no gate run"}`
-        : `${v.version}: ${rate(value)}\n${verdict(v.gate)} · ${v.gate.run}\n${v.gate.profile || "no profile"} · history ${v.gate.history_policy}`;
-      return { label: v.version, value, tip };
+        : `${v.version}: ${withSE(value, rows)}${rows ? ` of ${number(rows)} rows` : ""}\n${verdict(v.gate)} · ${v.gate.run}\n` +
+          `${v.gate.profile || "no profile"} · history ${v.gate.history_policy}`;
+      return { label: v.version, value, se: value === null ? null : stderr(value, rows), tip };
     });
     html += `<h2>${METRICS[chosen]} by version</h2>` +
       (metrics.length > 1 ? `<p class="controls"><label>Rate ${select("metric", metrics.map((m) => [m, METRICS[m]]), chosen)}</label></p>` : "") +
       columnChart({ items, threshold, label: `${METRICS[chosen]} by version` }) +
-      '<p class="muted small">Each column is the version\'s pinned gate run. Runs do not all compare directly; the table notes where they differ.</p>';
+      '<p class="muted small">Each column is the version\'s pinned gate run. Runs do not all compare directly; the table notes where they differ. ' +
+      "± is one standard error, √(p(1−p)/n), over the run's test rows; over tens of thousands of rows it is a fraction of a point, " +
+      "so the whiskers can be too short to see. It covers which rows the panel drew, not differences between training runs.</p>";
   }
   return html + changelogView(data, metrics);
 }
@@ -74,15 +83,62 @@ function typeOrder(x, y) {
   return x.localeCompare(y, "en", { numeric: true });
 }
 
+const BIN_WIDTHS = [["0.01", "1%"], ["0.02", "2%"], ["0.05", "5%"], ["0.1", "10%"]];
+const types = (n) => `${number(n)} type${n === 1 ? "" : "s"}`;
+
+function distributionView(v, compareTo, valueOf, metric, threshold, width) {
+  // A histogram of one version's per-type rates from 0 to 100%, with another
+  // version's as a step line, a summary line per version, and a table view.
+  const scored = (x) => Object.keys(x.gate.groups.rows).sort(typeOrder)
+    .map((name) => ({ name, value: valueOf(x, name) })).filter((item) => item.value !== null);
+  const items = scored(v), others = compareTo ? scored(compareTo) : null;
+  const mine = binRates(items, width), theirs = others && binRates(others, width);
+  const pct = (x) => `${Math.round(x * 100)}%`;
+  const range = (b, i) => (i === mine.length - 1 ? `${pct(b.lo)} to 100%` : `${pct(b.lo)} to under ${pct(b.hi)}`);
+  const bins = mine.map((b, i) => {
+    const compare = theirs ? theirs[i].items.length : null;
+    const listed = b.items.slice(0, 8).map((item) => `${item.name} ${rate(item.value)}`);
+    const tip = `${range(b, i)}\n${v.version}: ${types(b.items.length)}` +
+      (theirs ? `\n${compareTo.version}: ${types(compare)}` : "") +
+      (listed.length ? `\n\n${listed.join("\n")}${b.items.length > 8 ? `\n… and ${b.items.length - 8} more` : ""}` : "");
+    return { lo: b.lo, hi: b.hi, count: b.items.length, compare, tip };
+  });
+  const spread = (x, list) => {
+    const values = list.map((item) => item.value).sort((a, b) => a - b);
+    if (!values.length) return `<b>${esc(x.version)}</b>: no type has this rate`;
+    const half = Math.floor(values.length / 2);
+    const median = values.length % 2 ? values[half] : (values[half - 1] + values[half]) / 2;
+    const unscored = Object.keys(x.gate.groups.rows).length - values.length;
+    return `<b>${esc(x.version)}</b>: ${types(values.length)} · median ${rate(median)} · lowest ${rate(values[0])} · ` +
+      `${number(values.filter((value) => value === 1).length)} at 100%` +
+      (threshold ? ` · ${number(values.filter((value) => value < threshold.value).length)} below ${rate(threshold.value)}` : "") +
+      (unscored ? ` · ${types(unscored)} without this rate` : "");
+  };
+  return '<h3 class="sub">Spread across question types</h3>' +
+    `<p class="controls"><label>Bin width ${select("bins", BIN_WIDTHS, String(width))}</label></p>` +
+    `<p class="spread">${spread(v, items)}</p>` + (compareTo ? `<p class="spread">${spread(compareTo, others)}</p>` : "") +
+    histogram({ bins, threshold, label: `How ${METRICS[metric]} spreads across question types`,
+      series: { value: v.version, compare: compareTo && compareTo.version, unit: "question types per bin" } }) +
+    '<details class="table-view"><summary>Show as table</summary><div class="table-wrap"><table>' +
+    `<thead><tr><th>${esc(METRICS[metric])}</th><th class="num">${esc(v.version)} types</th>` +
+    (compareTo ? `<th class="num">${esc(compareTo.version)} types</th>` : "") + "</tr></thead><tbody>" +
+    bins.map((b, i) => `<tr><td>${range(b, i)}</td><td class="num">${number(b.count)}</td>` +
+      (compareTo ? `<td class="num">${number(b.compare)}</td>` : "") + "</tr>").join("") +
+    "</tbody></table></div></details>";
+}
+
 function typesView(data, state) {
   // Accuracy by question type for one version, with another as dots, then every type described.
+  // Per-type rates also get a histogram of how they spread.
   const gated = data.versions.filter((v) => v.gate && Object.keys(v.gate.groups.rows).length);
   let html = "";
   if (gated.length) {
     const v = gated.find((x) => x.version === state.version) || gated.find((x) => x.version === data.current) || gated[gated.length - 1];
     const earlier = gated.filter((x) => data.versions.indexOf(x) < data.versions.indexOf(v));
+    // Compare with the nearest earlier evaluated version, else the newest later one.
     const compareTo = state.compare === "none" ? null
-      : gated.find((x) => x.version === state.compare && x !== v) || earlier[earlier.length - 1] || null;
+      : gated.find((x) => x.version === state.compare && x !== v) || earlier[earlier.length - 1] ||
+        gated.filter((x) => x !== v).pop() || null;
     const rowsOf = (x) => x.gate.groups.rows;
     const metrics = Object.keys(METRICS).filter((m) => Object.values(rowsOf(v)).some((r) => m in r.rates));
     const metric = metrics.includes(state.metric) ? state.metric : metrics[0];
@@ -94,14 +150,21 @@ function typesView(data, state) {
       (families[family] = families[family] || []).push(name);
     }
     const valueOf = (x, name) => (x && rowsOf(x)[name] && metric in rowsOf(x)[name].rates ? rowsOf(x)[name].rates[metric] : null);
+    const rowsIn = (x, name) => (x && rowsOf(x)[name] ? rowsOf(x)[name].total : null);
+    const shown = (x, name) => (valueOf(x, name) === null ? "—" : withSE(valueOf(x, name), rowsIn(x, name)));
+    // A change always runs from the older of the two versions to the newer one.
+    const [older, newer] = compareTo && data.versions.indexOf(compareTo) > data.versions.indexOf(v) ? [v, compareTo] : [compareTo, v];
+    const moved = (name) => (valueOf(older, name) === null || valueOf(newer, name) === null ? null
+      : change(valueOf(older, name), rowsIn(older, name), valueOf(newer, name), rowsIn(newer, name)));
     const groups = Object.entries(families).map(([family, members]) => ({
       title: byType ? `${family} ${(data.families[family] || {}).title || ""}` : `${data.stage} question families`,
       rows: members.map((name) => {
-        const value = valueOf(v, name), compare = valueOf(compareTo, name), total = rowsOf(v)[name].total;
+        const value = valueOf(v, name), compare = valueOf(compareTo, name), total = rowsIn(v, name);
         const sublabel = byType ? v.names[name] || "" : (data.families[name] || {}).title || "";
-        const tip = `${name} ${sublabel}\n${v.version}: ${value === null ? "—" : rate(value)}${total ? ` of ${number(total)} rows` : ""}` +
-          (compareTo ? `\n${compareTo.version}: ${compare === null ? "—" : rate(compare)}` : "");
-        return { label: name, sublabel, value, compare, tip };
+        const step = compareTo && moved(name) ? `\n${older.version} → ${newer.version}: ${moved(name)} pts` : "";
+        const tip = `${name} ${sublabel}\n${v.version}: ${shown(v, name)}${total ? ` of ${number(total)} rows` : ""}` +
+          (compareTo ? `\n${compareTo.version}: ${shown(compareTo, name)}${step}` : "");
+        return { label: name, sublabel, value, se: value === null ? null : stderr(value, total), compare, tip, name };
       }),
     }));
     const threshold = metric in v.gate.thresholds
@@ -111,21 +174,141 @@ function typesView(data, state) {
       `<label>Version ${select("version", gated.map((x) => [x.version, x.version]), v.version)}</label> ` +
       `<label>Compare with ${select("compare", [["none", "none"], ...gated.filter((x) => x !== v).map((x) => [x.version, x.version])], compareTo ? compareTo.version : "none")}</label> ` +
       (metrics.length > 1 ? `<label>Rate ${select("metric", metrics.map((m) => [m, METRICS[m]]), metric)}</label>` : "") + "</p>" +
+      (byType ? distributionView(v, compareTo, valueOf, metric, threshold,
+        BIN_WIDTHS.some(([w]) => w === state.bins) ? Number(state.bins) : 0.05) +
+        '<h3 class="sub">Each question type</h3>' : "") +
       barRows({ groups, threshold, series: { value: v.version, compare: compareTo && compareTo.version },
         label: `${METRICS[metric]} by ${v.gate.groups.by}` }) +
+      '<p class="muted small">Whiskers and ± give one standard error, √(p(1−p)/n), over the ' +
+      `${byType ? "type" : "family"}'s test rows. It reflects which rows the panel drew, not how much a retrained model would differ, ` +
+      "and it is 0 at 0% and 100%, which understates the uncertainty of a rate over few rows.</p>" +
       (threshold ? `<p class="muted small">The gate applies its pass mark to the overall rate; per-${byType ? "type" : "family"} rates are diagnostics.</p>` : "") +
       '<details class="table-view"><summary>Show as table</summary><div class="table-wrap"><table>' +
-      `<thead><tr><th>${byType ? "Type" : "Family"}</th><th>Name</th><th class="num">${esc(v.version)}</th>` +
-      (compareTo ? `<th class="num">${esc(compareTo.version)}</th><th class="num">Change</th>` : "") + "</tr></thead><tbody>" +
+      `<thead><tr><th>${byType ? "Type" : "Family"}</th><th>Name</th><th class="num">${esc(v.version)} ± SE</th>` +
+      (compareTo ? `<th class="num">${esc(compareTo.version)} ± SE</th>` +
+        `<th class="num">${esc(older.version)} → ${esc(newer.version)}, pts ± SE</th>` : "") + "</tr></thead><tbody>" +
       groups.flatMap((g) => g.rows).map((r) => `<tr><td class="mono">${esc(r.label)}</td><td>${esc(r.sublabel)}</td>` +
-        `<td class="num">${r.value === null ? "—" : rate(r.value)}</td>` +
-        (compareTo ? `<td class="num">${r.compare === null ? "—" : rate(r.compare)}</td>` +
-          `<td class="num">${r.value === null || r.compare === null ? "—" : `${r.value >= r.compare ? "+" : ""}${(100 * (r.value - r.compare)).toFixed(2)}`}</td>` : "") +
+        `<td class="num">${shown(v, r.name)}</td>` +
+        (compareTo ? `<td class="num">${shown(compareTo, r.name)}</td><td class="num">${moved(r.name) || "—"}</td>` : "") +
         "</tr>").join("") + "</tbody></table></div></details>";
   } else {
     html += '<p class="muted">No version of this stage has a gate run yet, so there are no accuracies to chart.</p>';
   }
   return html + catalogView(data);
+}
+
+// ---- Models tab ----
+
+const modelName = (m) => `${m.model} ${m.method}`;
+const structuredRate = (pair) => (pair ? pair[0] / pair[1] : null);
+
+function wandbLink(path) {
+  // entity/project/run-id, as the registry pins it, links to the run's W&B page.
+  const parts = (path || "").split("/");
+  return parts.length === 3
+    ? `<a href="https://wandb.ai/${parts.map(encodeURIComponent).join("/").replace(/\/([^/]+)$/, "/runs/$1")}" ` +
+      `target="_blank" rel="noopener">${esc(parts[2])}</a>` : '<span class="muted">—</span>';
+}
+
+function modelsView(data, state) {
+  // For one corpus version, every model the registry lists as trained on it:
+  // structured accuracy on the version's panel as a dot with its standard
+  // error, the change from the version's reference model, then accuracy by
+  // question type for one model with another as a lighter dot.
+  const listed = [...new Set(data.models.map((m) => m.version))];
+  const version = listed.includes(state.version) ? state.version
+    : listed.includes(data.current) ? data.current : listed[listed.length - 1];
+  const runs = data.models.filter((m) => m.version === version);
+  const scored = runs.filter((m) => m.gate && m.gate.structured);
+  const reference = scored[0] || null;
+  const overall = (m) => (m.gate ? m.gate.structured : null);
+  const shownRate = (pair) => (pair ? withSE(pair[0] / pair[1], pair[1]) : "—");
+  const marked = scored.find((m) => ["structured_answer_accuracy", "structured_accuracy"].some((k) => k in m.gate.thresholds));
+  const markKey = marked && ["structured_answer_accuracy", "structured_accuracy"].find((k) => k in marked.gate.thresholds);
+  const threshold = marked && { value: marked.gate.thresholds[markKey],
+    label: `${marked.gate.profile || "gate"} ${rate(marked.gate.thresholds[markKey])}` };
+  const status = (m) => (!m.gate ? "pending" : `${m.gate.split} · ${verdict(m.gate)}`);
+  const tipOf = (m) => `${modelName(m)} on ${data.stage} ${version}\n` + (m.gate
+    ? `${shownRate(overall(m))}${overall(m) ? ` of ${number(overall(m)[1])} ${m.gate.split} rows` : ""}\n` +
+      `${verdict(m.gate)} · ${m.gate.run}\n${m.gate.profile || "no profile"} · history ${m.gate.history_policy}` +
+      (m.reasons.length ? `\nnot directly comparable with ${m.reference}: ${m.reasons.join("; ")}` : "")
+    : "no finished evaluation yet") + (m.note ? `\n${m.note}` : "");
+  const groups = [{ title: `${data.stage} ${version}`, note: `${number(scored.length)} of ${number(runs.length)} models scored`,
+    rows: runs.map((m) => {
+      const pair = overall(m);
+      return { label: m.model, sublabel: `${m.method} · ${status(m)}`, value: structuredRate(pair),
+        se: pair ? stderr(pair[0] / pair[1], pair[1]) : null, tip: tipOf(m) };
+    }) }];
+  const versionRecord = data.versions.find((v) => v.version === version);
+  let html = `<h2>Models trained on ${esc(data.stage)} ${esc(version)}</h2>` +
+    (listed.length > 1 ? `<p class="controls"><label>Corpus version ${select("version", listed.map((x) => [x, x]), version)}</label></p>` : "") +
+    (versionRecord && versionRecord.summary ? `<p class="muted small">${esc(version)}: ${inline(versionRecord.summary)}</p>` : "") +
+    barRows({ groups, threshold, series: { value: "structured accuracy" }, label: `Structured accuracy by model on ${data.stage} ${version}` }) +
+    '<div class="table-wrap"><table class="changelog"><thead><tr><th>Model</th><th>Method</th><th>Run</th>' +
+    '<th class="num">Structured accuracy ± SE</th>' +
+    (reference ? `<th class="num">vs ${esc(modelName(reference))}, pts ± SE</th>` : "") +
+    "<th>Gate</th><th>W&amp;B</th><th>Notes</th></tr></thead><tbody>" +
+    runs.map((m) => {
+      const pair = overall(m);
+      // A change is shown only between runs that compare directly.
+      const moved = !(pair && reference && m !== reference) ? "—"
+        : m.reasons.length ? '<span class="muted">not comparable</span>' : pairChange(reference.gate.structured, pair);
+      const notes = [m.note ? esc(m.note) : "", m.reasons.length
+        ? `<span class="warn">Not directly comparable with ${esc(m.reference)}: ${esc(m.reasons.join("; "))}.</span>` : ""]
+        .filter(Boolean).join("<br>");
+      return `<tr><td><b>${esc(m.model)}</b></td><td>${esc(m.method)}</td>` +
+        `<td>${m.gate ? `<span class="mono small">${esc(m.gate.run)}</span><br><span class="small muted">${esc(m.gate.split)} panel</span>`
+          : '<span class="muted">pending</span>'}</td>` +
+        `<td class="num">${pair ? headline(pair[0] / pair[1], pair[1]) : "—"}</td>` +
+        (reference ? `<td class="num">${m === reference ? '<span class="muted">reference</span>' : moved}</td>` : "") +
+        `<td>${m.gate ? `<span class="${m.gate.passed ? "ok" : "bad"}">${verdict(m.gate)}</span>` : '<span class="muted">—</span>'}</td>` +
+        `<td>${wandbLink(m.wandb)}</td><td class="small">${notes}</td></tr>`;
+    }).join("") + "</tbody></table></div>" +
+    '<p class="muted small">Structured accuracy leaves out free-text summaries and explanations. ' +
+    "± is one standard error, √(p(1−p)/n), over the run's panel rows; it covers which rows the panel drew, " +
+    "not differences between training runs, and it is 0 at 0% and 100%. The change from the reference uses the " +
+    "unpaired error of a difference; both runs score the same rows, so the true error is somewhat smaller.</p>";
+  if (!scored.length) return html;
+
+  // Accuracy by question type (by question family in S0) for one model, with another as a lighter dot.
+  const model = scored.find((m) => modelName(m) === state.model) || scored[scored.length - 1];
+  const others = scored.filter((m) => m !== model);
+  const compareTo = state.compare === "none" ? null
+    : others.find((m) => modelName(m) === state.compare) || (model === reference ? others[0] : reference) || null;
+  const byType = model.gate.groups.by === "question type";
+  const pairOf = (m, name) => (m && m.gate.structured_groups[name]) || null;
+  const names = Object.keys(model.gate.structured_groups).filter((name) => pairOf(model, name)).sort(typeOrder);
+  const families = {};
+  for (const name of names) (families[byType ? familyOf(name) : data.stage] = families[byType ? familyOf(name) : data.stage] || []).push(name);
+  const typeGroups = Object.entries(families).map(([family, members]) => ({
+    title: byType ? `${family} ${(data.families[family] || {}).title || ""}` : `${data.stage} question families`,
+    rows: members.map((name) => {
+      const mine = pairOf(model, name), theirs = pairOf(compareTo, name);
+      const sublabel = byType ? (versionRecord && versionRecord.names[name]) || "" : (data.families[name] || {}).title || "";
+      const step = theirs ? `\n${modelName(model)} − ${modelName(compareTo)}: ${pairChange(theirs, mine)} pts` : "";
+      return { label: name, sublabel, value: structuredRate(mine), se: stderr(mine[0] / mine[1], mine[1]),
+        compare: structuredRate(theirs),
+        tip: `${name} ${sublabel}\n${modelName(model)}: ${shownRate(mine)} of ${number(mine[1])} rows` +
+          (compareTo ? `\n${modelName(compareTo)}: ${shownRate(theirs)}${step}` : "") };
+    }),
+  }));
+  const options = scored.map((m) => [modelName(m), modelName(m)]);
+  html += `<h2>Structured accuracy by ${model.gate.groups.by}</h2>` +
+    `<p class="controls"><label>Model ${select("model", options, modelName(model))}</label> ` +
+    `<label>Compare with ${select("compare", [["none", "none"], ...options.filter(([name]) => name !== modelName(model))],
+      compareTo ? modelName(compareTo) : "none")}</label></p>` +
+    (compareTo && compareTo.reasons.concat(model.reasons).length
+      ? `<p class="warn small">These two runs do not compare directly: ${esc([...new Set(compareTo.reasons.concat(model.reasons))].join("; "))}.</p>` : "") +
+    barRows({ groups: typeGroups, threshold, series: { value: modelName(model), compare: compareTo && modelName(compareTo) },
+      label: `Structured accuracy by ${model.gate.groups.by}, ${modelName(model)}` }) +
+    (threshold ? '<p class="muted small">The gate applies its pass mark to the overall rate; per-type rates are diagnostics.</p>' : "") +
+    '<details class="table-view"><summary>Show every model as a table</summary><div class="table-wrap"><table>' +
+    `<thead><tr><th>${byType ? "Type" : "Family"}</th>` +
+    scored.map((m) => `<th class="num">${esc(modelName(m))} ± SE</th>`).join("") + "</tr></thead><tbody>" +
+    names.map((name) => `<tr><td class="mono">${esc(name)}</td>` +
+      scored.map((m) => `<td class="num">${shownRate(pairOf(m, name))}</td>`).join("") + "</tr>").join("") +
+    "</tbody></table></div></details>";
+  return html;
 }
 
 function catalogView(data) {
@@ -142,6 +325,7 @@ function catalogView(data) {
   const split = (type) => (v && v.splits && v.splits.types[type]) || null;
   return `<h2>Question types${v ? ` <span class="count">in ${esc(v.version)}</span>` : ""}</h2>` +
     '<p class="muted small">Descriptions come from <code>dashboard/descriptions</code>; rows and outcomes come from the data.</p>' +
+    (v ? `<p class="downloads">Download ${esc(v.version)} ${downloadButtons(v, "gold", v.gold.length)}</p>` : "") +
     families.map((family) => {
       const info = data.families[family] || {};
       const members = types.filter((t) => familyOf(t) === family);
@@ -182,7 +366,8 @@ function toolsView(data) {
     if (tool.canonical_format) facts.push(`Canonical format: <code>${esc(tool.canonical_format)}</code>.`);
     if (tool.candidate_details) facts.push(`Each candidate's details: ${Object.entries(tool.candidate_details).map(([k, kind]) => `<code>${esc(k)}</code> (${esc(kind)})`).join(", ")}.`);
     if (tool.provenance_channel) facts.push(`Provenance channel: <code>${esc(tool.provenance_channel)}</code>.`);
-    return `<section class="tooldoc" id="tool-${esc(tool.name)}"><h3><code>${esc(signature(tool))}</code></h3>` +
+    return `<section class="tooldoc" id="tool-${slug(tool.name)}"><h3><code>${esc(signature(tool))}</code></h3>` +
+      (tool.families ? `<p class="small muted">Offered in ${esc(tool.families.join(", "))}.</p>` : "") +
       (text ? `<p>${inline(text)}</p>` : "") + "<h4>Parameters</h4>" + params(tool.parameters) +
       (Object.keys(tool.returns).length ? `<h4>Returns</h4>${returns(tool.returns)}` : "") +
       (facts.length ? `<p class="small">${facts.join("<br>")}</p>` : "") + "</section>";
@@ -191,7 +376,7 @@ function toolsView(data) {
     `<p class="muted small">The tool definitions in ${esc(t.version || "the current version")}'s rows, with result fields from the stage contract.` +
     (t.differs_in.length ? ` They differ in ${esc(t.differs_in.join(", "))}; the Compare tab shows how.` : " Every version on disk offers the same definitions.") + "</p>" +
     (t.text._all ? `<p>${inline(t.text._all)}</p>` : "") +
-    '<nav class="chips">' + t.tools.map((tool) => `<a href="#tool-${esc(tool.name)}">${esc(tool.name)}</a>`).join("") + "</nav>" +
+    '<nav class="chips">' + t.tools.map((tool) => `<a href="#tool-${slug(tool.name)}">${esc(tool.name)}</a>`).join("") + "</nav>" +
     t.tools.map(doc).join("") +
     (t.error_result ? '<section class="tooldoc"><h3>Errors</h3><p>Any tool can fail with a transport error. The result then has ' +
       `${(t.error_result.keys || []).map((k) => `<code>${esc(k)}</code>`).join(", ")}, with <code>status</code> <code>${esc(t.error_result.status)}</code> and <code>provenance</code> null.</p></section>` : "") +
@@ -203,20 +388,30 @@ function toolsView(data) {
 // ---- Raw data sources tab ----
 
 function sourcesView(data) {
-  // Every file the stage contract pins: path, SHA-256, and the facts recorded beside it.
+  // Every file the stage contracts pin: path, SHA-256, and the facts recorded beside it.
   const s = data.sources;
   if (!s || !s.pins.length) return '<p class="muted">This stage has no contract with pinned sources.</p>';
   const label = (name) => esc(name.replace(/_/g, " ").replace(/\./g, " › "));
   const sha = (value) => (value ? `<code title="${esc(value)}">${esc(value.slice(0, 12))}…</code>` : '<span class="muted">—</span>');
   const facts = (map) => Object.entries(map).map(([k, value]) => `${esc(k.replace(/_/g, " "))}: ${esc(typeof value === "number" ? number(value) : value)}`).join("<br>");
   return `<h2>Raw data sources <span class="count">${s.pins.length}</span></h2>` +
-    `<p class="muted small">Pinned in <code>${esc(s.file)}</code>. Hover a hash to see all of it.</p>` +
+    `<p class="muted small">Pinned in ${s.files.map((file) => `<code>${esc(file)}</code>`).join(", ")}. Hover a hash to see all of it.</p>` +
     '<div class="table-wrap"><table class="sources"><thead><tr><th>Source</th><th>Path</th><th>SHA-256</th><th>Details</th></tr></thead><tbody>' +
     s.pins.map((pin) => `<tr><td>${label(pin.name)}</td><td><code>${esc(pin.path)}</code></td><td>${sha(pin.sha256)}</td>` +
       `<td class="small">${facts(pin.facts)}</td></tr>`).join("") + "</tbody></table></div>";
 }
 
 // ---- Wiring ----
+
+function setHash(hash) {
+  // Put the current view in the address bar so it can be linked. A page opened
+  // from disk (file://) may refuse with a SecurityError; the view changes anyway.
+  try {
+    history.replaceState(null, "", hash);
+  } catch (error) {
+    // Nothing to do: only the address bar stays as it was.
+  }
+}
 
 function wireTooltips() {
   // One tooltip for every [data-tip] element, on hover and on keyboard focus.
@@ -249,6 +444,8 @@ function start() {
   const out = document.getElementById("pair");
   const panel = (tab) => document.getElementById(`tab-${tab}`);
   const tabs = [...document.querySelectorAll("[data-tab]")];
+  // The address the Compare tab links to: the version pair it shows, once there is one.
+  let compareHash = location.pathname + location.search;
 
   function showTab(tab) {
     for (const button of tabs) button.setAttribute("aria-selected", String(button.dataset.tab === tab));
@@ -257,7 +454,7 @@ function start() {
   for (const button of tabs) {
     button.addEventListener("click", () => {
       showTab(button.dataset.tab);
-      if (button.dataset.tab !== "compare") history.replaceState(null, "", `#${button.dataset.tab}`);
+      setHash(button.dataset.tab === "compare" ? compareHash : `#${button.dataset.tab}`);
     });
   }
 
@@ -271,19 +468,53 @@ function start() {
     typesState[event.target.name] = event.target.value;
     panel("types").innerHTML = typesView(data, typesState);
   });
+  if (data.models.length) {
+    const modelsState = {};
+    panel("models").innerHTML = modelsView(data, modelsState);
+    panel("models").addEventListener("change", (event) => {
+      // A new version starts from its own reference model.
+      if (event.target.name === "version") { delete modelsState.model; delete modelsState.compare; }
+      modelsState[event.target.name] = event.target.value;
+      panel("models").innerHTML = modelsView(data, modelsState);
+    });
+  }
   panel("tools").innerHTML = toolsView(data);
   panel("sources").innerHTML = sourcesView(data);
+  if (data.failures) wireFailures(data, panel("failures"));
   wireTooltips();
 
-  // Download buttons name their version, and for changed traces their pair and side.
+  // Download buttons name their version and format, and for changed traces their pair and side.
+  // In a claude.ai artifact they appear only once the downloads capability answers.
+  const status = document.getElementById("save-status");
+  if (hosted) {
+    document.body.classList.add("saves-pending");
+    window.claude.use("downloads").catch(() => null).then((api) => {
+      downloadsApi = api;
+      document.body.classList.remove("saves-pending");
+      document.body.classList.toggle("saves-off", !api);
+    });
+  }
   document.addEventListener("click", (event) => {
     const button = event.target.closest && event.target.closest("button[data-what]");
     if (!button) return;
-    const { version, what, pair: key, side } = button.dataset;
+    const { version, what, format, pair: key, side } = button.dataset;
     const v = byName[version];
-    const ids = what === "gold" ? v.gold.map((g) => g.row_id)
-      : data.pairs[key].traces.filter((t) => t.state !== "identical" && t[side]).map((t) => t[side]);
-    download(`${data.stage}_${key ? `${key}.` : ""}${version}.${what}.jsonl`, ids.map((id) => fullRow(v, id)));
+    const items = what === "gold" ? v.gold.map((g) => ({ type: g.type, outcome: g.outcome, row_id: g.row_id }))
+      : data.pairs[key].traces.filter((t) => t.state !== "identical" && t[side])
+        .map((t) => ({ type: t.type, outcome: t.outcome, row_id: t[side], state: t.state }));
+    const name = `${data.stage}_${key ? `${slug(key)}.` : ""}${version}.${what}`;
+    const heading = what === "gold" ? `${data.stage} ${version} gold traces`
+      : `${data.stage} ${data.pairs[key].old} → ${data.pairs[key].new}: changed gold traces in ${version}`;
+    if (format === "md") save(`${name}.md`, tracesMarkdown(data, v, items, heading), status);
+    else save(`${name}.json`, rowsJson(items.map((item) => fullRow(v, item.row_id))), status);
+  });
+
+  // "expand all" and "collapse all" open or close the traces of one question type, or of the whole list.
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest && event.target.closest("button[data-open]");
+    if (!button) return;
+    const scope = button.closest(button.dataset.scope === "type" ? "article" : ".type-list");
+    for (const details of scope.querySelectorAll("details.trace")) details.open = button.dataset.open === "1";
   });
 
   // Ordering by accuracy needs a version whose gate scores each question type.
@@ -298,15 +529,14 @@ function start() {
     show = (old, next, scrollTo) => {
       const key = `${old}_${next}`, a = byName[old], b = byName[next], pair = data.pairs[key];
       current = [old, next];
+      compareHash = `#${slug(key)}`;
       form.elements.old.value = old;
       form.elements.new.value = next;
       document.title = `${data.stage} ${old} → ${next}`;
       for (const [side, v] of [["old", a], ["new", b]]) {
         const changedRows = pair.traces.filter((t) => t.state !== "identical" && t[side]).length;
-        const attrs = `type="button" data-version="${esc(v.version)}"`;
-        document.getElementById(`downloads-${side}`).innerHTML = `Download ${esc(v.version)}: ` +
-          `<button ${attrs} data-what="changed" data-pair="${esc(key)}" data-side="${side}">changed traces (${changedRows})</button> · ` +
-          `<button ${attrs} data-what="gold">all gold traces (${v.gold.length})</button>`;
+        document.getElementById(`downloads-${side}`).innerHTML = `Download ${esc(v.version)}<br>` +
+          `${downloadButtons(v, "changed", changedRows, key, side)}<br>${downloadButtons(v, "gold", v.gold.length)}`;
       }
       out.innerHTML = pairView(data, a, b, pair, showUnchanged.checked, order.value);
       if (scrollTo) document.getElementById(scrollTo)?.scrollIntoView();
@@ -316,7 +546,7 @@ function start() {
       if (a >= b) {
         if (event.target.name === "old") { b = a + 1; } else { a = b - 1; }
       }
-      history.replaceState(null, "", `#${versions[a]}_${versions[b]}`);
+      setHash(`#${slug(`${versions[a]}_${versions[b]}`)}`);
       show(versions[a], versions[b]);
     });
     showUnchanged.addEventListener("change", () => show(...current));
@@ -330,16 +560,27 @@ function start() {
     out.innerHTML = '<p class="muted">No corpus of this stage is on disk yet.</p>';
   }
 
+  // Links name a tab (#versions), a pair (#v9-v10), a question type in a pair or
+  // version (#v9-v10--s1-3-8), or a tool (#tool-get-edge): letters, digits, and
+  // hyphens only, so they survive being shared.
   function fromHash() {
     const hash = decodeURIComponent(location.hash.slice(1));
-    const pair = data.pairs[hash.split("/")[0]];
+    const pair = Object.values(data.pairs).find((p) => slug(`${p.old}_${p.new}`) === hash.split("--")[0]);
     if (tabs.some((button) => button.dataset.tab === hash)) {
       showTab(hash);
     } else if (pair && show) {
       showTab("compare");
-      show(pair.old, pair.new, hash.includes("/") ? hash : null);
+      show(pair.old, pair.new, hash.includes("--") ? hash : null);
     } else if (hash.startsWith("tool-")) {
       showTab("tools");
+      document.getElementById(hash)?.scrollIntoView();
+    } else if (hash.startsWith("failures--") && data.failures) {
+      // A failing case: #failures--s2-1-28 opens it.
+      showTab("failures");
+      const item = document.getElementById(hash);
+      if (item) { item.open = true; item.scrollIntoView(); }
+    } else if (hash.includes("--")) {
+      showTab("compare");
       document.getElementById(hash)?.scrollIntoView();
     }
   }
@@ -350,9 +591,10 @@ function start() {
 
 if (typeof module !== "undefined") {
   module.exports = {
-    accuracyBasis, barRows, blocks, catalogView, changelogView, columnChart, diffOps, pairView, pretty,
-    sortByAccuracy, sourcesView, splitsView, toolText, toolsView, turnRows, typesView, versionView,
-    versionsView, wordDiff,
+    accuracyBasis, anchor, barRows, binRates, blocks, caseBody, catalogView, change, changelogView, columnChart, diffOps,
+    distributionView, failedCases, headline, histogram, modelsView, stderr, wandbLink, withSE,
+    failuresView, fullRow, pairView, pretty, rowsJson, sharedView, slug, sortByAccuracy, sourcesView, splitsView,
+    toolText, toolsView, tracesMarkdown, turnRows, typesView, versionView, versionsView, wordDiff,
   };
 } else {
   start();
