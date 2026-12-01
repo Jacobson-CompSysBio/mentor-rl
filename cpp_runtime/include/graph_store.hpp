@@ -9,13 +9,35 @@ namespace mentor {
 
 struct LayerCsr {
   std::string name;
+  bool directed = false;
+  // Undirected layers store every edge in both rows. Directed layers store
+  // their arcs here by source (row = source gene).
   std::vector<std::uint64_t> indptr;
   std::vector<std::uint32_t> indices;
-  std::vector<float> weights;
+  std::vector<double> weights;
+  // Directed layers only: the same arcs by target (row = target gene), and an
+  // undirected view with one edge per gene pair (the larger reciprocal weight).
+  std::vector<std::uint64_t> in_indptr;
+  std::vector<std::uint32_t> in_indices;
+  std::vector<double> in_weights;
+  std::vector<std::uint64_t> undirected_indptr;
+  std::vector<std::uint32_t> undirected_indices;
+  std::vector<double> undirected_weights;
+  // Weighted degree in the undirected view, used by random walks.
   std::vector<double> degree_sums;
   std::uint32_t node_count = 0;
-  std::uint64_t undirected_edge_count = 0;
+  std::uint64_t edge_count = 0;  // gene pairs for undirected layers, arcs for directed layers
   std::uint64_t stored_nnz = 0;
+
+  // The undirected view: the layer itself when it is undirected. Walks and
+  // layer presence use it, so a target-only gene still belongs to a directed layer.
+  const std::vector<std::uint64_t>& walk_indptr() const { return directed ? undirected_indptr : indptr; }
+  const std::vector<std::uint32_t>& walk_indices() const { return directed ? undirected_indices : indices; }
+  const std::vector<double>& walk_weights() const { return directed ? undirected_weights : weights; }
+  bool has_gene(std::uint32_t gene_index) const {
+    const auto& offsets = walk_indptr();
+    return offsets[gene_index] != offsets[gene_index + 1];
+  }
 };
 
 class GraphStore {
