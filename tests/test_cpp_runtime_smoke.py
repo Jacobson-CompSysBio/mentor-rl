@@ -156,6 +156,43 @@ class CompiledRuntimeSmokeTests(unittest.TestCase):
 
             backend.close()
 
+    def test_compiled_backend_keeps_direction_in_directed_layers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base_dir = Path(tmpdir)
+            arcs = base_dir / "tf.tsv"
+            arcs.write_text("TF1\tG1\t0.9\nG1\tG2\t0.8\nG2\tTF1\t0.7\nTF1\tG3\t0.6\n")
+            flist_path = base_dir / "test.flist"
+            flist_path.write_text(f"{arcs}\ttf\n")
+            store_dir = base_dir / "store"
+            build_store(
+                multiplex_flist=str(flist_path),
+                out_dir=str(store_dir),
+                layer_config={"tf": {"directed": True}},
+            )
+            backend = CompiledRuntimeBackend(
+                store_dir=str(store_dir),
+                library_path=str(_build_runtime_library(base_dir / "cpp_build")),
+            )
+
+            layer = backend.get_neighbors("TF1", layers=["tf"]).payload["layers"][0]
+            self.assertTrue(layer["directed"])
+            self.assertEqual(layer["out_neighbors"], ["G1", "G3"])
+            self.assertEqual(layer["in_neighbors"], ["G2"])
+            self.assertEqual(sorted(layer["neighbors"]), ["G1", "G2", "G3"])
+
+            induced = backend.induce_subgraph(["TF1", "G1", "G2"], layers=["tf"]).payload["layers"][0]
+            self.assertEqual(
+                {(edge["source_gene_id"], edge["target_gene_id"]) for edge in induced["edges"]},
+                {("TF1", "G1"), ("G1", "G2"), ("G2", "TF1")},
+            )
+
+            self.assertEqual(backend.shortest_path("TF1", "G2", layer_name="tf").payload["path_gene_ids"], ["TF1", "G1", "G2"])
+            self.assertEqual(backend.shortest_path("G3", "TF1", layer_name="tf").payload["path_gene_ids"], [])
+            # A target-only gene still belongs to the layer for random walks.
+            walk = backend.rwr_monoplex(["G3"], layer_name="tf", top_k=1, restart_probability=0.35).payload
+            self.assertEqual(walk["active_seed_gene_ids"], ["G3"])
+            backend.close()
+
     def test_runtime_environment_can_use_compiled_store(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             base_dir = Path(tmpdir)

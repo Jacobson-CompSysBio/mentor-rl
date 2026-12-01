@@ -153,7 +153,11 @@ std::vector<double> personalized_pagerank(
     const double restart_probability,
     const std::size_t max_iterations = 50U,
     const double tolerance = 1e-8) {
-  const auto num_nodes = layer.indptr.empty() ? 0U : layer.indptr.size() - 1U;
+  // Walks treat every layer as undirected (directed layers use their undirected view), as MENTOR-EV does.
+  const auto& indptr = layer.walk_indptr();
+  const auto& indices = layer.walk_indices();
+  const auto& weights = layer.walk_weights();
+  const auto num_nodes = indptr.empty() ? 0U : indptr.size() - 1U;
   std::vector<double> scores(num_nodes, 0.0);
   if (seed_indices.empty()) {
     return scores;
@@ -178,12 +182,11 @@ std::vector<double> personalized_pagerank(
       if (scores[row] == 0.0 || degree[row] == 0.0) {
         continue;
       }
-      const auto start = static_cast<std::size_t>(layer.indptr[row]);
-      const auto end = static_cast<std::size_t>(layer.indptr[row + 1]);
+      const auto start = static_cast<std::size_t>(indptr[row]);
+      const auto end = static_cast<std::size_t>(indptr[row + 1]);
       const double base_share = (1.0 - restart_probability) * scores[row] / degree[row];
       for (auto offset = start; offset < end; ++offset) {
-        const auto target = layer.indices[offset];
-        next_scores[target] += base_share * static_cast<double>(layer.weights[offset]);
+        next_scores[indices[offset]] += base_share * weights[offset];
       }
     }
 
@@ -258,22 +261,34 @@ std::string json_get_neighbors(
       const auto& layer = store.layers().at(selected_layers[layer_offset]);
       queried_layer_names.push_back(layer.name);
 
-      std::vector<std::string> neighbors;
-      const auto start = static_cast<std::size_t>(layer.indptr[gene_index]);
-      const auto end = static_cast<std::size_t>(layer.indptr[gene_index + 1]);
-      neighbors.reserve(end - start);
-      for (auto offset = start; offset < end; ++offset) {
-        const auto neighbor_index = layer.indices[offset];
-        neighbor_union_set.insert(neighbor_index);
-        neighbors.push_back(store.gene_id(neighbor_index));
+      // `neighbors` is every gene joined to the query in either direction; directed
+      // layers also list targets (out) and regulators (in) separately.
+      const auto row_genes = [&](const std::vector<std::uint64_t>& indptr, const std::vector<std::uint32_t>& indices) {
+        std::vector<std::string> genes;
+        for (auto offset = indptr[gene_index]; offset < indptr[gene_index + 1]; ++offset) {
+          genes.push_back(store.gene_id(indices[offset]));
+        }
+        return genes;
+      };
+      const auto& walk_indptr = layer.walk_indptr();
+      const auto& walk_indices = layer.walk_indices();
+      for (auto offset = walk_indptr[gene_index]; offset < walk_indptr[gene_index + 1]; ++offset) {
+        neighbor_union_set.insert(walk_indices[offset]);
       }
+      const auto neighbors = row_genes(walk_indptr, walk_indices);
 
       if (layer_offset > 0) {
         layers_stream << ",";
       }
       layers_stream << "{\"layer_name\":" << json_quote(layer.name)
                     << ",\"neighbors\":" << json_string_array(neighbors)
-                    << ",\"neighbor_count\":" << neighbors.size() << "}";
+                    << ",\"neighbor_count\":" << neighbors.size();
+      if (layer.directed) {
+        layers_stream << ",\"directed\":true"
+                      << ",\"out_neighbors\":" << json_string_array(row_genes(layer.indptr, layer.indices))
+                      << ",\"in_neighbors\":" << json_string_array(row_genes(layer.in_indptr, layer.in_indices));
+      }
+      layers_stream << "}";
     }
     layers_stream << "]";
 
@@ -333,10 +348,12 @@ std::string json_induce_subgraph(
       std::size_t edge_count = 0U;
       edges_stream << "[";
 
+      // Undirected layers report each induced edge once (source < target);
+      // directed layers report every induced arc from its source.
       for (const auto source_index : selected_indices) {
         const auto row_start = static_cast<std::size_t>(layer.indptr[source_index]);
         const auto row_end = static_cast<std::size_t>(layer.indptr[source_index + 1]);
-        if (row_start != row_end) {
+        if (layer.has_gene(source_index)) {
           layer_present_gene_ids.push_back(store.gene_id(source_index));
         }
         for (auto offset = row_start; offset < row_end; ++offset) {
@@ -344,7 +361,7 @@ std::string json_induce_subgraph(
           if (selected_set.find(target_index) == selected_set.end()) {
             continue;
           }
-          if (source_index >= target_index) {
+          if (!layer.directed && source_index > target_index) {
             continue;
           }
           if (edge_count > 0) {
@@ -367,6 +384,7 @@ std::string json_induce_subgraph(
         layers_stream << ",";
       }
       layers_stream << "{\"layer_name\":" << json_quote(layer.name)
+                    << (layer.directed ? ",\"directed\":true" : "")
                     << ",\"present_gene_ids\":" << json_string_array(layer_present_gene_ids)
                     << ",\"edges\":" << edges_stream.str()
                     << ",\"edge_count\":" << edge_count << "}";
@@ -396,6 +414,8 @@ std::string json_shortest_path(
     const std::string& target_gene_id,
     const std::string& layer_name) {
   try {
+    // A single directed layer is searched along its arcs (source to target);
+    // undirected layers and the aggregate are searched in both directions.
     const LayerCsr* layer = &store.aggregate_layer();
     std::vector<std::string> queried_layers;
     std::string search_mode = "aggregate_multiplex";
@@ -465,6 +485,7 @@ std::string json_shortest_path(
     provenance << "{\"tool_name\":\"shortest_path\",\"search_mode\":"
                << json_quote(search_mode)
                << ",\"queried_layers\":" << json_string_array(queried_layers)
+               << ",\"direction\":" << json_quote(layer->directed ? "source_to_target" : "undirected")
                << ",\"distance_type\":\"unweighted_hops\"}";
     return make_ok_result(payload.str(), provenance.str(), path_gene_ids.empty());
   } catch (const std::exception& error) {
@@ -485,9 +506,7 @@ std::string json_rwr_monoplex(
     std::vector<std::uint32_t> active_seed_indices;
     active_seed_indices.reserve(present_seed_indices.size());
     for (const auto seed_index : present_seed_indices) {
-      const auto row_start = static_cast<std::size_t>(layer.indptr[seed_index]);
-      const auto row_end = static_cast<std::size_t>(layer.indptr[seed_index + 1]);
-      if (row_start != row_end) {
+      if (layer.has_gene(seed_index)) {
         active_seed_indices.push_back(seed_index);
       }
     }
@@ -536,9 +555,7 @@ std::string json_rwr_multiplex(
       std::vector<std::uint32_t> layer_seed_indices;
       layer_seed_indices.reserve(present_seed_indices.size());
       for (const auto seed_index : present_seed_indices) {
-        const auto start = static_cast<std::size_t>(layer.indptr[seed_index]);
-        const auto end = static_cast<std::size_t>(layer.indptr[seed_index + 1]);
-        if (start != end) {
+        if (layer.has_gene(seed_index)) {
           layer_seed_indices.push_back(seed_index);
           active_seed_gene_ids_set.insert(store.gene_id(seed_index));
         }
@@ -567,9 +584,7 @@ std::string json_rwr_multiplex(
       const auto& layer = store.layers()[layer_index];
       const auto& layer_scores = per_layer_scores[active_index];
       for (std::size_t index = 0; index < layer_scores.size(); ++index) {
-        const auto row_start = static_cast<std::size_t>(layer.indptr[index]);
-        const auto row_end = static_cast<std::size_t>(layer.indptr[index + 1]);
-        if (row_start == row_end) {
+        if (!layer.has_gene(static_cast<std::uint32_t>(index))) {
           continue;
         }
         aggregated_scores[index] += layer_scores[index];
