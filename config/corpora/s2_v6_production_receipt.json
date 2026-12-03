@@ -61,7 +61,74 @@
     "heldout_networks": 36,
     "eligible_heldout_networks": 36,
     "gold_structured_passes": 24965,
-    "structured_accuracy_minimum": 0.95
+    "structured_accuracy_minimum": 0.95,
+    "source_manifests": {
+      "S2.1": {
+        "path": "data/world_model_v4/eval/s2_v6_lattice_source/S2.1/manifest.json",
+        "sha256": "eb91696fbbcabb9bfae80c5b7de2c8c467114734c4a79873dccf8c03bb62fef7",
+        "build_id": "d2630571a0ec2e1a07afb59840d19d3a5cdec32f12325ac900982ddbf9be8a1a"
+      },
+      "S2.10": {
+        "path": "data/world_model_v4/eval/s2_v6_lattice_source/S2.10/manifest.json",
+        "sha256": "d04751904064b32dbf5c46198fa3dc6337661de2d14b83058f4fab86e025b110",
+        "build_id": "feb25fdda272ba356c0f3cd0566d6d926451d6675d87c551ba34dcd70f34cffb"
+      },
+      "S2.11": {
+        "path": "data/world_model_v4/eval/s2_v6_lattice_source/S2.11/manifest.json",
+        "sha256": "97e40a13dc1970028c0c9dc00cfd98a652f70e9c652b492d6490cb606f12f296",
+        "build_id": "f67b3fd59ffe4ab3981be5e75a4fae73f7a320e73a199ec81648828cbee69768"
+      },
+      "S2.12": {
+        "path": "data/world_model_v4/eval/s2_v6_lattice_source/S2.12/manifest.json",
+        "sha256": "db66811f9a20d125d3f115e2b833be5b7b77ed77a3af9ed5d8f3b90b5cfb0fc7",
+        "build_id": "761a247a7a7ec7f801d0ba33693a0fbf904818f34e7ca6a1254845aed9b27c6f"
+      },
+      "S2.13": {
+        "path": "data/world_model_v4/eval/s2_v6_lattice_source/S2.13/manifest.json",
+        "sha256": "3d00f69cc2be057c7bc136783ead0af7e4f67390d7e626c8bf5cb1d6d1182e15",
+        "build_id": "36348c9625b211f06acdee7482b764c8f8b889abdb26f21747ee93a8baae567a"
+      },
+      "S2.2": {
+        "path": "data/world_model_v4/eval/s2_v6_lattice_source/S2.2/manifest.json",
+        "sha256": "43f69f322c39c2429b8b7d446f44047d955e34663be523c0ca8f00093038c8d2",
+        "build_id": "aa12fbeee9c459146de72e8c8180b23a124bdc036e0546fa39c745dd6a9de460"
+      },
+      "S2.3": {
+        "path": "data/world_model_v4/eval/s2_v6_lattice_source/S2.3/manifest.json",
+        "sha256": "4940bf4fa5cc8bd51e6959012a6003b31dd0641f26e41b963dfad217677ea2d6",
+        "build_id": "ba5006212af6475baf9ec98743c4e2239419c14375fa1fe9a6114c14becd6017"
+      },
+      "S2.4": {
+        "path": "data/world_model_v4/eval/s2_v6_lattice_source/S2.4/manifest.json",
+        "sha256": "357ca9aa9a58569caf8506a536d9c62bd2726a15fc907d5db11f6596a1de68f1",
+        "build_id": "7d1ee005e20185d635dcfeaef947dc58ac1ff5c24a9bc87cca022a270fdf4ac0"
+      },
+      "S2.5": {
+        "path": "data/world_model_v4/eval/s2_v6_lattice_source/S2.5/manifest.json",
+        "sha256": "4dd926cf94032ee216f46472f041fc755ac9fda23eb48ef8c12b81ec2a0be0b1",
+        "build_id": "0833283748bacc1bcd085d68ae9c14e3e4b8ef0f0137932e020ffd0857133a17"
+      },
+      "S2.6": {
+        "path": "data/world_model_v4/eval/s2_v6_lattice_source/S2.6/manifest.json",
+        "sha256": "b7e759846c369c6b8b513563e848be12f5dbae73e673b1bdea858437423f19de",
+        "build_id": "164a369a5af83604a1e56a35d17a457b3b3c99427435e76234e34415e187b68d"
+      },
+      "S2.7": {
+        "path": "data/world_model_v4/eval/s2_v6_lattice_source/S2.7/manifest.json",
+        "sha256": "2b48f8c4f4c41b762a7ece412b9922664bc5c263f9e0baf6b4200617464fbda8",
+        "build_id": "8b9bdb0cd0193e5b03efe4b5008a098866fceb0b03e181e298fe547fbbffa72c"
+      },
+      "S2.8": {
+        "path": "data/world_model_v4/eval/s2_v6_lattice_source/S2.8/manifest.json",
+        "sha256": "d8357301e77d6236153e4b0bfe9bd0ff05a3ccd9fba982248f8ebed7eb3ca484",
+        "build_id": "4edeaa78bf2e8fee96055bd08e39153bf28d8515ca4d06aadfc7a61be60c6295"
+      },
+      "S2.9": {
+        "path": "data/world_model_v4/eval/s2_v6_lattice_source/S2.9/manifest.json",
+        "sha256": "4eb7169eb67abc3364e1afa25a687d3963b5582982d526dc31312887a5ef4891",
+        "build_id": "d2294c24a61f23358bc929d650441f0b1daf415e3d7b3a908df843cf750d0c76"
+      }
+    }
   },
   "launch": {
     "methods": [

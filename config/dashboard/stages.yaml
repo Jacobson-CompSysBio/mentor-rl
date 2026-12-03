@@ -152,12 +152,12 @@ stages:
       - version: v11
         model: gpt-oss-120b
         method: LoRA r32
-        note: Initial training 6069481 was cancelled after the cache failure. Alarm smoke 6070001 is queued.
+        note: Initial training 6069481 was cancelled after the cache failure. Alarm smoke 6070001 is running.
         report: null
       - version: v11
         model: gpt-oss-120b
         method: full fine-tune
-        note: Corpus cache 6069681 completed. Qualification 6069682, training 6069683 and evaluations 6069684–6069686 are queued.
+        note: Corpus cache 6069681 completed. Qualification 6069682 is running. Training 6069683 and evaluations 6069684–6069686 are queued behind it.
         report: null
       - version: v11
         model: Inkling
@@ -269,7 +269,7 @@ stages:
       - version: v6
         model: gpt-oss-120b
         method: full fine-tune
-        note: The production corpus and promotion panel are available. S1 v11 full qualification 6069682 is queued ahead of S1 training and validation.
+        note: The production corpus and promotion panel are available. S1 v11 full qualification 6069682 is running, with S1 training and validation queued behind it.
         report: null
     # The S2 code and documents are on s2-dashboard, in the main checkout.
     # Each family has its own contract (manifest.json contract_routes).
