@@ -37,8 +37,8 @@ def _strong_prefix_frames(case,split,parents):
     """
     from .s2_10_supplemental import select_fact,_reduce_witness
     from .s2_subgraphs import SubgraphIndex
-    parent=parents.get('lattice') or parents['native'];view=parent['view']
-    domain=parent['domain']
+    domain='lattice' if 'lattice' in parents else 'native'
+    parent=parents[domain];view=parent['view']
     index=SubgraphIndex(view,index=parent['native_index'])
     try:
         _,report=select_fact(view,index,split=split,seed=parent['seed'])
