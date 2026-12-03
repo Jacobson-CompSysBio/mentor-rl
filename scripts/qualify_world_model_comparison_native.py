@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from scripts.world_model_s0_comparison import file_sha256
 
-ARMS = {"oss120b-s0-full", "oss120b-s1-full", "oss120b-s2-full", "inkling-s0-lora-r32", "inkling-s0-full"}
+ARMS = {"oss120b-s0-full", "oss120b-s1-full", "oss120b-s2-full", "oss120b-s2-lora-r32", "inkling-s0-lora-r32", "inkling-s0-full"}
 
 
 def read(path):

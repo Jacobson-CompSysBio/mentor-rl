@@ -225,6 +225,36 @@ def _validate_gate(path: Path, export: dict, export_sha256: str, *,
     return result
 
 
+def _validate_native_s1_lora_gate(report_path: Path, export: dict, export_sha256: str, pin: dict) -> dict:
+    """Validate the recorded gate for an explicitly imported native S1 adapter."""
+    if export["stage"] != "s1" or export["mode"] != "lora" or export_sha256 != pin["export_sha256"]:
+        raise ValueError("The native S1 adapter export differs from its launch pin")
+    path = Path(report_path).resolve()
+    if path != (ROOT / pin["verification"]["path"]).resolve() or file_sha256(path) != pin["verification"]["sha256"]:
+        raise ValueError("The native S1 gate verification differs from its launch pin")
+    verification = json.loads(path.read_text())
+    gate_pin = verification["gate_receipt"]
+    gate_path = ROOT / gate_pin["path"]
+    if file_sha256(gate_path) != gate_pin["sha256"]:
+        raise ValueError("The archived S1 gate receipt changed")
+    report = json.loads(gate_path.read_text())
+    gate = report["gate"]
+    correct, total = verification["gate_correct"], verification["gate_total"]
+    accuracy = gate["details"]["structured_answer_accuracy"]
+    checkpoint = export["native_checkpoint_identity_sha256"]
+    if (verification["gate_passed"] is not True or gate["passed"] is not True
+            or gate["profile"] != pin["gate_profile"] or not 0 < correct <= total
+            or _failed_checks(gate["checks"])
+            or (accuracy["correct"], accuracy["total"]) != (correct, total)
+            or correct / total < pin["minimum_structured_accuracy"]
+            or verification["checkpoint_identity_sha256"] != checkpoint
+            or report["checkpoint_identity_sha256"] != checkpoint or report["train_run_id"] != export["run_id"]
+            or verification["adapter_sha256"] != export["files"]["adapter_model.safetensors"]):
+        raise ValueError("The archived S1 gate does not qualify the exact native adapter")
+    return {"path": str(path), "sha256": pin["verification"]["sha256"],
+            "source_report_sha256": gate_pin["sha256"], "gate": gate}
+
+
 def validate_parent_export(parent_dir: Path, matrix: dict, arm: dict, *,
                            allow_tiny: bool = False,
                            parent_validation_report: Path | None = None) -> dict:
@@ -247,16 +277,20 @@ def validate_parent_export(parent_dir: Path, matrix: dict, arm: dict, *,
         if key not in export or export[key] != expected:
             raise ValueError(f"Parent export {key} differs from this curriculum arm")
     parent_evaluator = None
+    native_lora = matrix.get("native_s1_lora_parent") if arm["mode"] == "lora" else None
     if matrix.get("lattice_promotion") is not None:
         recipe = matrix["qualified_parent_recipe"]
         path = ROOT / recipe["path"]
-        if (file_sha256(path) != recipe["sha256"]
-                or export.get("matrix_sha256") != recipe["sha256"]):
+        if file_sha256(path) != recipe["sha256"]:
+            raise ValueError("The pinned S1 parent recipe changed")
+        if not native_lora and export.get("matrix_sha256") != recipe["sha256"]:
             raise ValueError("The parent export was not trained with the pinned S1 recipe")
         parent_matrix = json.loads(path.read_text())
         baseline = ROOT / parent_matrix["baseline_config"]
         if file_sha256(baseline) != parent_matrix["baseline_config_sha256"]:
             raise ValueError("The pinned S1 training configuration changed")
+        if native_lora and export.get("native_training_config_sha256") != parent_matrix["baseline_config_sha256"]:
+            raise ValueError("The native adapter was not trained with the pinned S1 recipe")
         parent_corpus = json.loads(baseline.read_text())["corpus"]
         if parent_corpus["manifest_sha256"] != matrix["parent_corpus_manifest_sha256"]:
             raise ValueError("The parent S1 training corpus differs from the replay release")
@@ -305,6 +339,8 @@ def validate_parent_export(parent_dir: Path, matrix: dict, arm: dict, *,
         if not (allow_tiny and tiny):
             raise ValueError("A passing structured parent validation report is required")
         validation = {"skipped_for_tiny_test": True}
+    elif native_lora:
+        validation = _validate_native_s1_lora_gate(parent_validation_report, export, digest, native_lora)
     else:
         validation = _validate_gate(parent_validation_report, export, digest,
                                     expected_evaluator_sha256=parent_evaluator)

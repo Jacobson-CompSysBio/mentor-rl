@@ -26,7 +26,7 @@ export NATIVE_OUTPUT_ROOT="${NATIVE_OUTPUT_ROOT:?}"
 # The preflight below checks the node count against the arm's DP size.
 [[ "${SLURM_NTASKS:-0}" == "$(( 8 * ${SLURM_JOB_NUM_NODES:-${SLURM_NNODES:-0}} ))" ]] || die "Native qualification requires eight ranks per node."
 case "${STAGE}:${METHOD_ID}" in
-  s0:oss120b-s0-full|s0:inkling-s0-lora-r32|s0:inkling-s0-full|s1:oss120b-s1-full|s2:oss120b-s2-full) ;;
+  s0:oss120b-s0-full|s0:inkling-s0-lora-r32|s0:inkling-s0-full|s1:oss120b-s1-full|s2:oss120b-s2-full|s2:oss120b-s2-lora-r32) ;;
   *) die "Unsupported native qualification stage/arm." ;;
 esac
 export COMPARISON_PYTHON="${COMPARISON_PYTHON:-/lustre/orion/syb111/proj-shared/Personal/krusepi/environments/mentor-hf-moe/bin/python}"
