@@ -1,0 +1,35 @@
+{
+  "schema_version": "mentor-rl-context-lattice-config-v1",
+  "lattice_id": "full_brain_context_lattice",
+  "output_dir": "data/runtime/full_brain_context_lattice",
+  "store_manifest": {
+    "path": "data/runtime/full_brain_multiplex_store/manifest.json",
+    "sha256": "5a698d774f9f0321e6d7357971d9ea111f14760d842e4429dbb8a8bb32e819f7"
+  },
+  "registry": {
+    "note": "Ethan Prates' network ontology registry, snapshot validated 2026-11-18. Only networks with Final_DAG_Status 'ready' are placed in contexts.",
+    "network_map": {
+      "path": "/lustre/orion/syb111/proj-shared/Projects/mentor-ev/Network_Ontology_Mapping_for_DAG_Generation_beta_v1.0/generated/Network_Ontology_Map.tsv",
+      "sha256": "715c3fa7987aca7a6c53a68284fd0bfccea0ce93f39b8f2f388dd3a07aeab467"
+    },
+    "dag_nodes": {
+      "path": "/lustre/orion/syb111/proj-shared/Projects/mentor-ev/Network_Ontology_Mapping_for_DAG_Generation_beta_v1.0/generated/full_registry_dag_v1.0/ready_registry_dag/Ready_Registry_DAG_Nodes.tsv",
+      "sha256": "e8e2cfe1c52e67c3ab528846903be16b1967cfd9e79e975d3220ddf2f82792bc"
+    },
+    "dag_edges": {
+      "path": "/lustre/orion/syb111/proj-shared/Projects/mentor-ev/Network_Ontology_Mapping_for_DAG_Generation_beta_v1.0/generated/full_registry_dag_v1.0/ready_registry_dag/Ready_Registry_DAG_Edges.tsv",
+      "sha256": "347aa5b48f872b099877b691b28a0b6a5ff7dcbb5c4115c16b699e632c8d32ec"
+    }
+  },
+  "split": {
+    "seed": 20261201,
+    "test_regions": ["UBERON:0001891"],
+    "test_regions_note": "Midbrain: the anatomical subtree whose size (18 of 179 networks) is closest to 10%; held out whole for the flagship unseen-context tests.",
+    "validation_fraction": 0.10,
+    "test_fraction": 0.10,
+    "strata": ["network_type", "sample_source"],
+    "min_region_train_fraction": 0.5,
+    "note": "Whole networks are held out. A held-out network never appears in a training context, including unions; validation contexts exclude test networks."
+  },
+  "s2_max_networks": 60
+}

@@ -137,9 +137,63 @@ FAMILY_OVERRIDE_KEYS = {'S1.1': {'membership_answers',
           'train_decorrelate',
           'train_final_reasoning',
           'train_module_reasoning'}}
+# S1 v11 moves S1 onto the context lattice. Its overlay also merges the
+# multiplex coordinates and other contract sections (the graph-provenance ID
+# pattern, the context-ID labels S1.5 needs), replaces the source-index pin,
+# and merges graph-dependent family settings (source counts, held-out units,
+# S1.5), so the shared contract stays as v10 pinned it.
+S1_OVERLAY_V11_SCHEMA_VERSION = "mentor-rl-world-model-s1-overlay-v11"
+S1_V11_OVERLAY_PATH = Path(__file__).with_name("s1_v11.yaml")
+OVERLAY_KEYS_V11 = OVERLAY_KEYS + ["coordinate_system", "contract_sections", "source_index", "family_settings",
+                                   "train_length_gate"]
+# Training rows that exceed the trainers' max_length (truncation is not
+# allowed) are named here and left out of train.jsonl by the bundle. Their
+# lengths come from scripts/audit_world_model_corpus_token_lengths.py under
+# every production tokenizer; validation and test rows are never dropped.
+TRAIN_LENGTH_GATE_KEYS = ["max_length", "excluded_train_rows"]
+TRAIN_LENGTH_GATE_ROW_KEYS = ["row_id", "question_family", "tokens"]
+
+
+def validate_train_length_gate(gate: Any) -> dict[str, Any]:
+    """Return the gate with its row IDs checked, or raise S1OverlayError."""
+
+    if not isinstance(gate, Mapping) or list(gate) != TRAIN_LENGTH_GATE_KEYS:
+        raise S1OverlayError("the S1 overlay train length gate keys changed")
+    max_length = gate["max_length"]
+    rows = gate["excluded_train_rows"]
+    if type(max_length) is not int or max_length < 1 or not isinstance(rows, list):
+        raise S1OverlayError("the S1 overlay train length gate is invalid")
+    seen: set[str] = set()
+    for row in rows:
+        if not isinstance(row, Mapping) or list(row) != TRAIN_LENGTH_GATE_ROW_KEYS:
+            raise S1OverlayError("an S1 overlay excluded train row has the wrong keys")
+        row_id = _required_string(row["row_id"], "excluded train row_id")
+        _required_string(row["question_family"], "excluded train question_family")
+        tokens = row["tokens"]
+        if (not isinstance(tokens, Mapping) or not tokens
+                or any(type(count) is not int for count in tokens.values())
+                or max(tokens.values()) <= max_length):
+            raise S1OverlayError(f"excluded train row {row_id} does not exceed max_length")
+        if row_id in seen:
+            raise S1OverlayError(f"excluded train row {row_id} is listed twice")
+        seen.add(row_id)
+    return copy.deepcopy(dict(gate))
 SCHEMA_LAYOUTS = {
     S1_OVERLAY_V9_SCHEMA_VERSION: (OVERLAY_KEYS, FAMILY_OVERRIDE_KEYS),
+    S1_OVERLAY_V11_SCHEMA_VERSION: (OVERLAY_KEYS_V11, FAMILY_OVERRIDE_KEYS),
 }
+
+
+def _deep_merge(base: Mapping[str, Any], update: Mapping[str, Any]) -> dict[str, Any]:
+    """Return `base` with `update` applied; nested mappings merge, other values replace."""
+
+    merged = copy.deepcopy(dict(base))
+    for key, value in update.items():
+        if isinstance(value, Mapping) and isinstance(merged.get(key), Mapping):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = copy.deepcopy(value)
+    return merged
 TRAIN_NORMALIZATION = {
     "evidence_id_policy": "aggregate_sequence_v1",
     "strip_s0_metadata_additions": True,
@@ -224,6 +278,24 @@ def apply_train_form_counts(
     if sum(updated.values()) != sum(counts.values()):
         raise S1OverlayError("the train form counts change the total")
     return dict(sorted(updated.items()))
+
+
+VALIDATION_REASONING_STYLES = ("split_default", "train_style")
+
+
+def validation_train_style(settings: Mapping[str, Any] | None) -> bool:
+    """Return whether a family renders validation reasoning in the training style.
+
+    AGENTS.md: validation reasoning matches the current corpus style. With
+    ``validation_reasoning: train_style``, validation rows keep their selected
+    question, tool calls and answer, and only the assistant thinking text uses
+    the reviewed training templates. Test rows stay sealed.
+    """
+
+    style = (settings or {}).get("validation_reasoning", "split_default")
+    if style not in VALIDATION_REASONING_STYLES:
+        raise S1OverlayError(f"unknown validation_reasoning style {style!r}")
+    return style == "train_style"
 
 
 def overlay_pin(overlay_path: Path, payload: Mapping[str, Any]) -> dict[str, str]:
@@ -368,7 +440,7 @@ def apply_s1_overlay(
                             raise S1OverlayError(f"the S1 overlay {section} final reasoning framing keys changed")
                         for template in text.values():
                             fields = FINAL_REASONING_FIELDS[section][form]
-                            if payload["schema_version"] == S1_OVERLAY_V9_SCHEMA_VERSION and section == "S1.8" and form == 4:
+                            if payload["schema_version"] in SCHEMA_LAYOUTS and section == "S1.8" and form == 4:
                                 fields = (*fields, "outer_scope")
                             validate_identity_completion_reasoning(template, fields=fields)
                     elif section == "S1.3":
@@ -498,8 +570,39 @@ def apply_s1_overlay(
         raise S1OverlayError("the S1 overlay replay keys changed")
     for key in REPLAY_KEYS:
         _required_string(replay[key], f"s0_replay {key}")
-    if "selection" in replay and replay["selection"] != {
+    selection = replay.get("selection")
+    if payload["schema_version"] == S1_OVERLAY_V11_SCHEMA_VERSION:
+        # v11 adds S1.5 rows, so the replay share yields a larger replay; its
+        # strata scale v9's by largest remainder and the bundle checks the sum.
+        counts = selection.get("counts") if isinstance(selection, Mapping) else None
+        if (
+            selection.get("algorithm") != "stratified_sha256_v1"
+            or not isinstance(counts, Mapping)
+            or list(counts) != list(V9_REPLAY_COUNTS)
+            or any(not isinstance(value, int) or value < 1 for value in counts.values())
+        ):
+            raise S1OverlayError("the S1 v11 replay strata changed")
+    elif selection is not None and selection != {
         "algorithm": "stratified_sha256_v1", "counts": V9_REPLAY_COUNTS,
     }:
         raise S1OverlayError("the S1 v9 replay allocation changed")
+    if payload["schema_version"] == S1_OVERLAY_V11_SCHEMA_VERSION:
+        for key in ("coordinate_system", "contract_sections", "source_index", "family_settings"):
+            if not isinstance(payload[key], Mapping):
+                raise S1OverlayError(f"the S1 overlay {key} must be a mapping")
+        overlaid["coordinate_system"] = _deep_merge(overlaid["coordinate_system"], payload["coordinate_system"])
+        for section, values in payload["contract_sections"].items():
+            if section in {"curriculum", "coordinate_system", "source_index"} or not isinstance(
+                overlaid.get(section), Mapping
+            ) or not isinstance(values, Mapping):
+                raise S1OverlayError(f"the S1 overlay cannot merge contract section {section!r}")
+            overlaid[section] = _deep_merge(overlaid[section], values)
+        overlaid["source_index"] = copy.deepcopy(dict(payload["source_index"]))
+        if not set(payload["family_settings"]) <= set(families):
+            raise S1OverlayError("the S1 overlay family settings name an unknown family")
+        for section, values in payload["family_settings"].items():
+            if not isinstance(values, Mapping):
+                raise S1OverlayError(f"the S1 overlay {section} settings must be a mapping")
+            families[section] = _deep_merge(families[section], values)
+        validate_train_length_gate(payload["train_length_gate"])
     return overlaid, payload

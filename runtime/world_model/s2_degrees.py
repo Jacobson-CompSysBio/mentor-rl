@@ -126,8 +126,9 @@ class DegreeIndex:
         selected = tuple(layer_ids)
         if gene_id not in self.population(selected):
             return None
-        self.histogram(selected, direction)
         key = (selected, direction)
+        if key not in self._ranks:
+            self.histogram(selected, direction)
         lower, equal, size = self._ranks[key][self._counts[key][gene_id]]
         return {'population_policy_id': POPULATION_POLICY_ID, 'lower_degree_count': lower,
                 'equal_degree_count': equal, 'population_count': size}

@@ -1,4 +1,4 @@
-"""Replay GPT-OSS routing decisions across activation recomputation.
+"""Replay MoE routing decisions (GPT-OSS, Inkling) across activation recomputation.
 
 The router's top-k values and indices determine dynamically sized expert
 batches. Small numerical differences when recomputing a decoder layer can
@@ -30,10 +30,45 @@ class _ReentrantTopKReplay(TorchDispatchMode):
     backward forward-pass graph.
     """
 
-    def __init__(self, entries, recompute, tp_group=None):
+    # Near-tie router scores can make tensor-parallel ranks choose different
+    # experts for a few tokens (observed on one of 1,024 Inkling TP groups).
+    # Larger disagreement means the replicated activations diverged.
+    MAX_TP_ROUTE_DISAGREEMENT = 0.01
+
+    def __init__(self, entries, recompute, tp_group=None, statistics=None):
         super().__init__()
         self.entries, self.recompute, self.tp_group = entries, recompute, tp_group
+        self.statistics = statistics
         self.cursor = 0
+
+    def _adopt_leader_routes(self, scores, args, kwargs, result):
+        """Make TP rank 0's expert choice authoritative for its whole TP group.
+
+        Every expert-intermediate TP slice must process the same token/expert
+        assignments before their partial outputs are summed. Values are this
+        rank's own scores at the adopted experts, so TopkBackward scatters
+        exact gradients into the local router scores.
+        """
+        import torch.distributed as dist
+        indices = result[1]
+        dim = args[2] if len(args) > 2 else kwargs.get("dim", -1)
+        leader = indices.clone()
+        dist.broadcast(leader, src=dist.get_global_rank(self.tp_group, 0), group=self.tp_group)
+        tokens = (indices != leader).any(dim=dim)
+        worst = tokens.sum().to(torch.int64)
+        dist.all_reduce(worst, op=dist.ReduceOp.MAX, group=self.tp_group)
+        disagreeing = int(worst.item())
+        if not disagreeing:
+            return result
+        if disagreeing > max(1, self.MAX_TP_ROUTE_DISAGREEMENT * tokens.numel()):
+            raise RuntimeError(
+                f"Forward expert routes disagree across tensor-parallel ranks on {disagreeing} "
+                f"of {tokens.numel()} tokens")
+        if self.statistics is not None:
+            self.statistics["tp_route_adoptions"] = self.statistics.get("tp_route_adoptions", 0) + 1
+            self.statistics["tp_route_adopted_tokens"] = (
+                self.statistics.get("tp_route_adopted_tokens", 0) + disagreeing)
+        return scores.gather(dim, leader), leader
 
     def __torch_dispatch__(self, op, types, args=(), kwargs=None):
         kwargs = kwargs or {}
@@ -54,32 +89,32 @@ class _ReentrantTopKReplay(TorchDispatchMode):
         else:
             result = op(*args, **kwargs)
             if self.tp_group is not None:
-                import torch.distributed as dist
-                # Every expert-intermediate TP slice must process the same
-                # token/expert assignments before summing its partial outputs.
-                indices = result[1]
-                leader = indices.clone()
-                dist.broadcast(leader, src=dist.get_global_rank(self.tp_group, 0), group=self.tp_group)
-                mismatch = (indices != leader).any().to(torch.int32)
-                dist.all_reduce(mismatch, op=dist.ReduceOp.MAX, group=self.tp_group)
-                if mismatch.item():
-                    raise RuntimeError("Forward expert routes disagree across tensor-parallel ranks")
+                result = self._adopt_leader_routes(tensor, args, kwargs, result)
             outputs = tuple(value.detach().clone() for value in result)
             self.entries.append((signature, outputs, tuple(value._version for value in outputs)))
         self.cursor += 1
         return result
 
 
-def reentrant_routing_checkpoint(function, *args, tp_group=None, statistics=None):
-    """Use an independent routing cache for each layer/microbatch invocation."""
+def reentrant_routing_checkpoint(function, *args, tp_group=None, statistics=None, use_reentrant=True,
+                                 expect_routing=True):
+    """Use an independent routing cache for each layer/microbatch invocation.
+
+    use_reentrant is explicit so wrappers that require reentrant checkpointing
+    (Inkling's activation offload) can recognize this function. A routed layer
+    must replay at least one top-k; Inkling's dense leading layers pass
+    expect_routing=False.
+    """
+    if use_reentrant is not True:
+        raise ValueError("Routing replay is implemented only for reentrant checkpointing")
     entries = []
 
     def run(*inputs):
         recompute = torch.is_grad_enabled()
-        mode = _ReentrantTopKReplay(entries, recompute, tp_group)
+        mode = _ReentrantTopKReplay(entries, recompute, tp_group, statistics)
         with mode:
             result = function(*inputs)
-        if mode.cursor == 0 or (recompute and mode.cursor != len(entries)):
+        if (expect_routing and mode.cursor == 0) or (recompute and mode.cursor != len(entries)):
             raise RuntimeError("Routing replay did not consume the expected top-k operations")
         if statistics is not None:
             key = "replays" if recompute else "forwards"

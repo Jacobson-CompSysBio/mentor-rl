@@ -60,6 +60,8 @@ S1_V3_TRACE_FAMILIES = frozenset({
     "human_symbol_to_ensembl", "human_ensembl_to_symbol", "human_ambiguous_symbol",
     "cross_context_alignment", "layer_tag_parsing", "layer_family_claims",
     "direction_conventions", "module_id_parsing",
+    # S1 v11 adds S1.5 context-ID parsing.
+    "context_id_parsing",
 })
 V3_TRACE_FAMILIES_BY_DATASET_ID = {
     S0_V4_DATASET_ID: S0_FAMILIES, S1_V3_DATASET_ID: S1_V3_TRACE_FAMILIES,

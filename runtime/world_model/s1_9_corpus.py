@@ -25,7 +25,7 @@ from .contract import (
     system_prompt_sha256,
     tool_definitions,
 )
-from .s1_overlay import apply_s1_overlay, overlay_pin
+from .s1_overlay import apply_s1_overlay, overlay_pin, validation_train_style
 from .s1_prompt_banks import prompt_bank_manifest, wrapper_prompts
 from .source_index import check_source_index
 from .sources import file_sha256
@@ -65,8 +65,15 @@ MODULE_GRAMMARS = {
         "clade_digits": 6,
     },
 }
-RWR_LOE_PATTERN = re.compile(str(MODULE_GRAMMARS["rwr_loe"]["pattern"]))
-MENTOR_EV_PATTERN = re.compile(str(MODULE_GRAMMARS["mentor_ev"]["pattern"]))
+# Parse by structure; the configured grammar (v1 above, or the lattice IDs
+# of a v11 overlay) pins the exact multiplex, dendrogram, and recipe.
+RWR_LOE_PATTERN = re.compile(
+    r"^rwr_loe:(?P<multiplex_id>[a-z0-9_]+(?::[a-z0-9_]+)*):"
+    r"seed_(?P<seed_gene_id>ENSG[0-9]{11}):(?P<threshold_recipe>[a-z0-9_]+)$"
+)
+MENTOR_EV_PATTERN = re.compile(
+    r"^mentor_ev:(?P<dendrogram_id>[a-z0-9_]+):(?P<clade_id>clade_[0-9]{6})$"
+)
 
 MASK_TOKEN = "<SOURCE_VALUE>"
 MASKED_WORDING_TOLERANCE = 0.05
@@ -194,7 +201,7 @@ S1_9_SETTING_KEYS = (
 )
 TRAIN_SETTING_KEYS = (
     "train_module_reasoning", "train_balanced_requests", "train_final_reasoning",
-    "train_decorrelate",
+    "train_decorrelate", "validation_reasoning",
 )
 
 
@@ -213,12 +220,18 @@ class Scenario:
     occurrence: int
     scenario_id: str
     train_reasoning: bool = False
+    # Validation rows can use the training reasoning style (AGENTS.md); questions stay the same.
+    train_style_reasoning: bool = False
 
     @property
     def source_trace(self) -> str:
         """Return the source trace label."""
 
         return f"S1.9.{self.form}"
+
+    @property
+    def reviewed_reasoning(self) -> bool:
+        return self.split == "train" or self.train_style_reasoning
 
     @property
     def semantic_bucket(self) -> str:
@@ -250,9 +263,9 @@ def parse_module_id(module_id: str) -> dict[str, Any]:
         return {
             "module_id": module_id,
             "module_family": "rwr_loe",
-            "multiplex_id": "full_brain_multiplex_v1",
-            "seed_gene_id": rwr_match.group(1),
-            "threshold_recipe": "geometric_elbow_v1",
+            "multiplex_id": rwr_match["multiplex_id"],
+            "seed_gene_id": rwr_match["seed_gene_id"],
+            "threshold_recipe": rwr_match["threshold_recipe"],
             "existence_asserted": False,
         }
     mentor_match = MENTOR_EV_PATTERN.fullmatch(module_id)
@@ -260,8 +273,8 @@ def parse_module_id(module_id: str) -> dict[str, Any]:
         return {
             "module_id": module_id,
             "module_family": "mentor_ev",
-            "dendrogram_id": "full_brain_all_genes_v1",
-            "clade_id": module_id.rsplit(":", 1)[1],
+            "dendrogram_id": mentor_match["dendrogram_id"],
+            "clade_id": mentor_match["clade_id"],
             "existence_asserted": False,
         }
     raise CorpusBuildError(
@@ -282,16 +295,43 @@ def _frozen_settings(settings: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def lattice_module_grammars(multiplex_id: str, dendrogram_id: str) -> dict[str, Any]:
+    """Return the module grammars for a lattice multiplex and dendrogram ID."""
+
+    return {
+        "rwr_loe": {
+            "pattern": (
+                f"^rwr_loe:{multiplex_id}:"
+                "seed_(ENSG[0-9]{11}):geometric_elbow_v1$"
+            ),
+            # rwr_loe, the multiplex ID's own components, seed, and recipe.
+            "field_count": 3 + len(multiplex_id.split(":")),
+            "multiplex_id": multiplex_id,
+            "threshold_recipe": "geometric_elbow_v1",
+        },
+        "mentor_ev": {
+            "pattern": f"^mentor_ev:{dendrogram_id}:clade_[0-9]{{6}}$",
+            "field_count": 3,
+            "dendrogram_id": dendrogram_id,
+            "clade_digits": 6,
+        },
+    }
+
+
 def _assert_exact_settings(settings: Mapping[str, Any]) -> None:
     """Fail if a frozen S1.9 decision changes."""
 
     source_keys = tuple(key for key in settings if key not in TRAIN_SETTING_KEYS)
     if source_keys != S1_9_SETTING_KEYS:
         raise CorpusBuildError("the S1.9 setting fields changed")
-    if _stable_sha256(_frozen_settings(settings)) != CONTRACT_S1_9_SHA256:
-        raise CorpusBuildError("the frozen S1.9 contract section changed")
-    if _stable_sha256(settings["grammars"]) != _stable_sha256(MODULE_GRAMMARS):
-        raise CorpusBuildError("the S1.9 grammars changed")
+    grammars = settings["grammars"]
+    if grammars == MODULE_GRAMMARS:
+        if _stable_sha256(_frozen_settings(settings)) != CONTRACT_S1_9_SHA256:
+            raise CorpusBuildError("the frozen S1.9 contract section changed")
+    elif grammars != lattice_module_grammars(
+        grammars["rwr_loe"]["multiplex_id"], grammars["mentor_ev"]["dendrogram_id"]
+    ):
+        raise CorpusBuildError("the S1.9 grammars do not follow the module ID rules")
     if tuple(settings["allocations"]) != tuple(TRACE_BY_BUCKET):
         raise CorpusBuildError("the S1.9 training allocation fields changed")
     if tuple(settings["evaluation_allocations"]) != tuple(TRACE_BY_BUCKET):
@@ -341,9 +381,15 @@ def build_fact_pools(
 ) -> FactPools:
     """Reuse the S1.6 split-safe module facts."""
 
-    del contract
     _assert_exact_settings(settings)
-    inherited = s1_6._module_facts(payload, seed=seed)
+    grammars = settings["grammars"]
+    if grammars != MODULE_GRAMMARS:
+        coordinates = contract["coordinate_system"]
+        if grammars != lattice_module_grammars(
+            coordinates["multiplex_id"], coordinates["mentor_ev"]["dendrogram_id"]
+        ):
+            raise CorpusBuildError("the S1.9 grammars name another multiplex or dendrogram")
+    inherited = s1_6._module_facts(payload, seed=seed, contract=contract)
     pools: FactPools = {
         split: {family: [] for family in MODULE_FAMILIES} for split in SPLITS
     }
@@ -356,6 +402,8 @@ def build_fact_pools(
             parsed = parse_module_id(fact.module_id)
             if parsed["module_family"] != fact.namespace:
                 raise CorpusBuildError("a source module family does not match its ID")
+            if re.fullmatch(grammars[fact.namespace]["pattern"], fact.module_id) is None:
+                raise CorpusBuildError(f"a source module ID breaks its grammar: {fact.module_id}")
             pools[split][fact.namespace].append(fact)
         for family in MODULE_FAMILIES:
             pools[split][family].sort(key=lambda item: item.fact_id)
@@ -415,9 +463,13 @@ def select_scenarios(
 
     del framing_shares
     _assert_exact_settings(settings)
+    validation_train_style_on = validation_train_style(settings)
     scenarios_by_split: dict[str, list[Scenario]] = {}
     for split in SPLITS:
         mode = _mode(split)
+        reasoning_split = split == "train" or (
+            split == "validation" and validation_train_style_on
+        )
         frame_config = settings["framing_counts"][f"{mode}_form_counts"]
         scenarios: list[Scenario] = []
         for form, family in FAMILY_BY_FORM.items():
@@ -488,9 +540,10 @@ def select_scenarios(
                         **identity,
                         scenario_id=f"s1_9_{split}_"
                         + _stable_sha256(identity)[:24],
-                        train_reasoning=split == "train" and bool(
+                        train_reasoning=reasoning_split and bool(
                             settings.get("train_module_reasoning")
                         ),
+                        train_style_reasoning=reasoning_split and split != "train",
                     )
                 )
         scenarios.sort(
@@ -556,10 +609,10 @@ def _thinking(
 ) -> str:
     """Bind encoded components to the closed result schema without claiming existence."""
 
-    if scenario.split == "train" and final_reasoning and scenario.form in final_reasoning:
+    if scenario.reviewed_reasoning and final_reasoning and scenario.form in final_reasoning:
         result = parse_module_id(scenario.module_id)
         if scenario.form == 1:
-            result["seed_component"] = scenario.module_id.split(":")[2]
+            result["seed_component"] = "seed_" + result["seed_gene_id"]
         return final_reasoning[scenario.form][scenario.framing].format(**result)
     if not scenario.train_reasoning:
         return _legacy_thinking(scenario)
@@ -570,16 +623,16 @@ def _thinking(
         mapping = (
             "The four colon-separated components match the rwr_loe grammar, so status is resolved. "
             "The first component sets module_family to rwr_loe. "
-            "The second component sets multiplex_id to full_brain_multiplex_v1. "
-            f'Remove only seed_ from "{parts[2]}" to set seed_gene_id to {result["seed_gene_id"]}. '
-            "The fourth component sets threshold_recipe to geometric_elbow_v1. "
+            f"The second component sets multiplex_id to {result['multiplex_id']}. "
+            f'Remove only seed_ from "{parts[-2]}" to set seed_gene_id to {result["seed_gene_id"]}. '
+            f"The fourth component sets threshold_recipe to {result['threshold_recipe']}. "
             "Emit exactly module_id, module_family, multiplex_id, seed_gene_id, threshold_recipe, and existence_asserted, in that order."
         )
     else:
         mapping = (
             "The three colon-separated components match the mentor_ev grammar, so status is resolved. "
             "The first component sets module_family to mentor_ev. "
-            "The second component full_brain_all_genes_v1 sets dendrogram_id. "
+            f"The second component {result['dendrogram_id']} sets dendrogram_id. "
             f'The third component "{parts[2]}" sets clade_id; preserve clade_ and all six digits, including leading zeros. '
             "Emit exactly module_id, module_family, dendrogram_id, clade_id, and existence_asserted, in that order."
         )
@@ -733,7 +786,7 @@ def filter_row_thinking(
         raise CorpusBuildError(f"row {row['row_id']} changes its exact thinking")
     thought = str(assistants[0]["thinking"])
     lowered = thought.casefold()
-    if scenario.split == "train" and final_reasoning and scenario.form in final_reasoning:
+    if scenario.reviewed_reasoning and final_reasoning and scenario.form in final_reasoning:
         # Only the reviewed null-provenance explanation is allowed, after the
         # complete source-bound thought has passed the exact-template check.
         lowered = lowered.replace(
@@ -1367,7 +1420,9 @@ def _write_json(path: Path, value: Mapping[str, Any]) -> None:
     )
 
 
-def _validate_corpus(path: Path) -> None:
+def _validate_corpus(path: Path, overlay: Mapping[str, str] | None = None) -> None:
+    """Run the semantic validator, against the overlaid contract if any."""
+
     validator = (
         REPOSITORY_ROOT
         / "agents"
@@ -1375,8 +1430,9 @@ def _validate_corpus(path: Path) -> None:
         / "s1_kit"
         / "validate.py"
     )
+    overlay_args = ["--overlay", str(REPOSITORY_ROOT / overlay["path"])] if overlay is not None else []
     result = subprocess.run(
-        [sys.executable, str(validator), str(path)],
+        [sys.executable, str(validator), *overlay_args, str(path)],
         cwd=REPOSITORY_ROOT,
         capture_output=True,
         text=True,
@@ -1484,7 +1540,7 @@ def build_corpus(
         for split, path in paths.items():
             _write_jsonl(path, rows_by_split[split])
             if validate:
-                _validate_corpus(path)
+                _validate_corpus(path, overlay)
 
         golden_traces = REPOSITORY_ROOT / "runtime/world_model/golden_traces.jsonl"
         builder_path = Path(__file__).resolve()
@@ -1502,7 +1558,7 @@ def build_corpus(
             "contract_s1_9_sha256": _stable_sha256(settings),
             "prompt_templates_sha256": _stable_sha256(prompts),
             "request_templates_sha256": _stable_sha256(PARSE_REQUESTS),
-            "module_grammars_sha256": _stable_sha256(MODULE_GRAMMARS),
+            "module_grammars_sha256": _stable_sha256(settings["grammars"]),
             "result_shapes_sha256": _stable_sha256(settings["result_shapes"]),
             "scenario_assignment_sha256": {
                 split: _stable_sha256(
@@ -1534,7 +1590,11 @@ def build_corpus(
                 "builder": _source_record(builder_path),
                 "s1_6_builder": _source_record(s1_6_builder),
                 "golden_traces": _source_record(golden_traces),
-                "multiplex_flist": dict(payload["sources"]["multiplex_flist"]),
+                **{
+                    name: dict(payload["sources"][name])
+                    for name in ("multiplex_flist", "multiplex_store", "context_lattice")
+                    if name in payload["sources"]
+                },
                 "mentor_ev_dendrogram": dict(
                     payload["sources"]["mentor_ev_dendrogram"]
                 ),
@@ -1606,6 +1666,8 @@ def build_corpus(
             manifest["s1_overlay"] = dict(overlay)
         if prompt_banks is not None:
             manifest["prompt_bank"] = prompt_bank_manifest(prompt_banks)
+        if validation_train_style(settings):
+            manifest["validation_reasoning"] = "train_style"
         if "train_final_reasoning" in settings:
             manifest["train_final_reasoning"] = dict(settings["train_final_reasoning"])
         if settings.get("train_decorrelate"):

@@ -127,6 +127,33 @@ S1_V10_RUN_SETTINGS = {'num_nodes': 32,
  'strict_tested_stack': True,
  'bf16': True,
  'diagnostic_snapshot_steps': [400, 800, 1200, 1600]}
+S1_V11_PRODUCTION_SCHEMA = "mentor-rl-world-model-s1-120b-training-v11"
+# One legacy-runner S1 LoRA production per corpus version. Each pins its
+# corpus layout, overlay, and exact one-epoch schedule at batch 32.
+S1_PRODUCTION_SPECS = {
+    S1_V10_PRODUCTION_SCHEMA: {
+        "label": "S1 v10",
+        "training_id": "world_model_s1_120b_training_v10_32n",
+        "train_rows": 55276,
+        "validation_rows": 6875,
+        "total_steps": 1728,
+        "overlay_path": "runtime/world_model/s1_v10.yaml",
+        "overlay_schema": "mentor-rl-world-model-s1-overlay-v9",
+        "corpus_root": "data/world_model_v4/corpora/s1_v10",
+        "evaluator_manifest": "data/world_model_v4/eval/s1_v10/manifest.json",
+    },
+    S1_V11_PRODUCTION_SCHEMA: {
+        "label": "S1 v11",
+        "training_id": "world_model_s1_120b_training_v11_32n",
+        "train_rows": 58290,
+        "validation_rows": 7250,
+        "total_steps": 1822,
+        "overlay_path": "runtime/world_model/s1_v11.yaml",
+        "overlay_schema": "mentor-rl-world-model-s1-overlay-v11",
+        "corpus_root": "data/world_model_v4/corpora/s1_v11",
+        "evaluator_manifest": "data/world_model_v4/eval/s1_v11/manifest.json",
+    },
+}
 
 
 def sha256_file(path: Path) -> str:
@@ -410,8 +437,9 @@ def validate_train_contract(
         raise SystemExit("RUN_CONFIG must stay in the repository") from error
     config = read_json(config_path, "run config")
     schema = config.get("schema_version")
-    is_s1 = schema == S1_V10_PRODUCTION_SCHEMA
-    if schema not in {S0_V4_TRAINING_SCHEMA, S1_V10_PRODUCTION_SCHEMA}:
+    s1_spec = S1_PRODUCTION_SPECS.get(schema)
+    is_s1 = s1_spec is not None
+    if schema != S0_V4_TRAINING_SCHEMA and not is_s1:
         raise SystemExit(
             f"The train config schema is not supported: {schema!r}"
         )
@@ -515,11 +543,11 @@ def validate_train_contract(
         gradient_accumulation_steps=grad_accum,
     )
     if (
-        train_rows != (55276 if is_s1 else S0_V4_TRAIN_ROWS)
-        or validation_rows != (6875 if is_s1 else S0_V4_VALIDATION_ROWS)
+        train_rows != (s1_spec["train_rows"] if is_s1 else S0_V4_TRAIN_ROWS)
+        or validation_rows != (s1_spec["validation_rows"] if is_s1 else S0_V4_VALIDATION_ROWS)
         or schedule["global_batch_size"] != global_batch
-        or schedule["updates_per_epoch"] != (1728 if is_s1 else S0_V4_UPDATES_PER_EPOCH)
-        or schedule["total_steps"] != (1728 if is_s1 else S0_V4_TOTAL_STEPS)
+        or schedule["updates_per_epoch"] != (s1_spec["total_steps"] if is_s1 else S0_V4_UPDATES_PER_EPOCH)
+        or schedule["total_steps"] != (s1_spec["total_steps"] if is_s1 else S0_V4_TOTAL_STEPS)
     ):
         raise SystemExit("The S0 v4 optimizer-step schedule changed")
     learning_rate = require_number(
@@ -555,7 +583,7 @@ def validate_train_contract(
     )
     if (
         config_id
-        != ("world_model_s1_120b_training_v10_32n" if is_s1 else f"world_model_s0_120b_training_v4_r{lora_rank}_{loss_arm}")
+        != (s1_spec["training_id"] if is_s1 else f"world_model_s0_120b_training_v4_r{lora_rank}_{loss_arm}")
         or run_scope != "production"
         or require_bool(
             config.get("promotion_eligible"), "promotion_eligible"
@@ -600,7 +628,7 @@ def validate_train_contract(
             "checkpoint_set": "final", "selection_metric": "eval/completion_loss",
             "required_method_count": 1, "test_panel_access": False,
         }:
-            raise SystemExit("The S1 v10 validation gate changed")
+            raise SystemExit(f"The {s1_spec['label']} validation gate changed")
     else:
         if validation_gate != {
             "checkpoint_set": "each_saved_checkpoint_and_final",
@@ -667,11 +695,12 @@ def validate_train_contract(
         "corpus runtime contract",
     )
     if is_s1:
-        overlay = require_object(runtime_contract.get("s1_overlay"), "S1 v10 runtime overlay")
-        if (overlay.get("path") != "runtime/world_model/s1_v10.yaml"
-                or overlay.get("schema_version") != "mentor-rl-world-model-s1-overlay-v9"):
-            raise SystemExit("The S1 v10 runtime overlay contract changed")
-        verify_file(root / overlay["path"], require_sha256(overlay.get("sha256"), "overlay SHA-256"), "S1 v10 runtime overlay")
+        label = s1_spec["label"]
+        overlay = require_object(runtime_contract.get("s1_overlay"), f"{label} runtime overlay")
+        if (overlay.get("path") != s1_spec["overlay_path"]
+                or overlay.get("schema_version") != s1_spec["overlay_schema"]):
+            raise SystemExit(f"The {label} runtime overlay contract changed")
+        verify_file(root / overlay["path"], require_sha256(overlay.get("sha256"), "overlay SHA-256"), f"{label} runtime overlay")
     else:
         overlay = require_object(
             runtime_contract.get("s0_overlay"),
@@ -757,7 +786,7 @@ def validate_train_contract(
                 or evaluator.get("dataset_id") != S1_V3_DATASET_ID
                 or evaluator.get("loss_contract") != S0_V3_TRACE_LOSS_CONTRACT
                 or evaluator.get("corpus_manifest_sha256") != corpus_manifest_sha256):
-            raise SystemExit("The S1 v10 evaluator contract changed")
+            raise SystemExit(f"The {s1_spec['label']} evaluator contract changed")
     else:
         if (
             evaluator.get("row_schema_version") != "multiplex_sft_v3"
@@ -804,10 +833,10 @@ def validate_train_contract(
     if is_s1:
         if (lora_rank != 32 or loss_contract != S0_V3_TRACE_LOSS_CONTRACT
                 or trainer.get("segment_loss_telemetry") is not True):
-            raise SystemExit("The S1 v10 trainer contract changed")
-        if (corpus.get("root") != "data/world_model_v4/corpora/s1_v10"
-                or corpus.get("evaluator_manifest") != "data/world_model_v4/eval/s1_v10/manifest.json"):
-            raise SystemExit("The S1 v10 corpus layout changed")
+            raise SystemExit(f"The {s1_spec['label']} trainer contract changed")
+        if (corpus.get("root") != s1_spec["corpus_root"]
+                or corpus.get("evaluator_manifest") != s1_spec["evaluator_manifest"]):
+            raise SystemExit(f"The {s1_spec['label']} corpus layout changed")
         init_values = validate_parent_checkpoint(
             root, config.get("initialization"),
             model_identity_sha256=require_sha256(model.get("model_identity_sha256"), "model identity"),

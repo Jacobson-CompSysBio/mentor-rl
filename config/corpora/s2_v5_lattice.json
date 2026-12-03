@@ -1,0 +1,98 @@
+{
+  "schema_version": "mentor-rl-s2-lattice-candidate-config-v1",
+  "candidate_id": "s2_v5_lattice_integration",
+  "context_lattice": {
+    "manifest": {
+      "path": "data/runtime/full_brain_context_lattice/manifest.json",
+      "sha256": "df407586d9ed4c06c608e54bf684eb403bc49b485b7d0604389629985faadd36"
+    },
+    "seed": 20261203,
+    "network_count_upper_bounds": [
+      1,
+      5,
+      20,
+      60
+    ],
+    "stratify_by_pen_type": true,
+    "contexts_per_stratum": {
+      "train": 1,
+      "validation": 1
+    }
+  },
+  "registry_index": {
+    "path": "data/world_model_v4/source_indexes/world_model_source_index_0891c374b6a75eb09f987ccf74a844adfac41321853089baa840db56c5407a6e.json.gz",
+    "sha256": "eea14863a3bc34b3ea4578e980297df930fbad1e28692a21426d748cbbc06642",
+    "logical_sha256": "0891c374b6a75eb09f987ccf74a844adfac41321853089baa840db56c5407a6e"
+  },
+  "case_specs": {
+    "path": "runtime/world_model/s2_case_specs_v2.json",
+    "sha256": "78178a61298bf401495a2ac83c44fcd7abe7ff32b23620f4169e0a7426c94f3c"
+  },
+  "family_recipes": {
+    "S2.1": {
+      "path": "config/corpora/s2_v5_s2_1_full_source.json",
+      "sha256": "9b445fc41872ecc982bc8347177b4c948942f9be91e9532cf254e2d1d1e149b4"
+    },
+    "S2.2": {
+      "path": "config/corpora/s2_v5_s2_2_full_source.json",
+      "sha256": "d966db9d36c22b13d50a0c840dd7c0ab5adeedfab25d527496811a9dd4b6b377"
+    },
+    "S2.3": {
+      "path": "config/corpora/s2_v5_s2_3_full_source.json",
+      "sha256": "53e34a4db1a8d9d0ef1ed7fd35a7dff46871a6713511fc6671a6d2682ca2984f"
+    },
+    "S2.4": {
+      "path": "config/corpora/s2_v5_s2_4_full_source.json",
+      "sha256": "686c24d77ef9c513f4025cdd59c750a86a7431b38f0975c6ef1ace0facd51b2a"
+    },
+    "S2.5": {
+      "path": "config/corpora/s2_v5_s2_5_full_source.json",
+      "sha256": "2ff1431828bacd1f5bf1c9834af550f4654fc71d918ed22d541a462483c24f4e"
+    },
+    "S2.6": {
+      "path": "config/corpora/s2_v5_s2_6_full_source.json",
+      "sha256": "41b09e4e15c4d4e332cfb0c992c54ff7f6769a674513f21a818c5cf13b44f103"
+    },
+    "S2.7": {
+      "path": "config/corpora/s2_v5_s2_7_full_source.json",
+      "sha256": "c26b2ef9479858685d68a4b646738caf99d0660f8beedc3f48d02d6a69853c1e"
+    },
+    "S2.8": {
+      "path": "config/corpora/s2_v5_s2_8_full_source.json",
+      "sha256": "a0adb80eb89308fd984494426f7c5c70e08cd773d47f773973c714a4e4e1a5b6"
+    },
+    "S2.9": {
+      "path": "config/corpora/s2_v5_s2_9_full_source.json",
+      "sha256": "1a3dbdecbb43f9913d55e62b3a972296825e0cbb452a8bf4d0a82dc90885ecaa"
+    },
+    "S2.10": {
+      "path": "config/corpora/s2_v5_s2_10_full_source.json",
+      "sha256": "1189c9dd5cbd12654dc0c16197e705d389b40ade8173adb4abcbb41992b11c0f"
+    },
+    "S2.11": {
+      "path": "config/corpora/s2_v5_s2_11_full_source.json",
+      "sha256": "057e0d6f2f9eb6adc05e25af4e4c9b5602beb54a44570528036065e9e436d900"
+    },
+    "S2.12": {
+      "path": "config/corpora/s2_v5_s2_12_full_source.json",
+      "sha256": "8933e06660dddf0f5f1e00fb5b7dadc406b4c46d7530409405b7d556030bc930"
+    },
+    "S2.13": {
+      "path": "config/corpora/s2_v5_s2_13_full_source.json",
+      "sha256": "6423e6fcc54f5cffadc3530091a8b5a6bd94a592a7c4dc887ce2309f435a7b19"
+    }
+  },
+  "sampling": {
+    "degree_upper_bounds": [0, 1, 2, 4, 8, 16, 32, 64, 256, 1024],
+    "rows_per_case": {
+      "train": 4,
+      "validation": 3
+    },
+    "anchors_per_degree_stratum": 3,
+    "native_anchors_per_degree_stratum": 12,
+    "set_proposals_per_layer": 12,
+    "graph_partners_per_anchor": 2,
+    "path_targets_per_hop": 3
+  },
+  "output": "data/world_model_v4/diagnostics/s2_v5_lattice_candidates"
+}

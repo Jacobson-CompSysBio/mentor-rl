@@ -1,0 +1,81 @@
+{
+  "schema_version": "mentor-rl-s1-corpus-release-receipt-v1",
+  "version": "v11",
+  "source_commit": "76d4e33645788047af66b90abfd4fff913ed2486",
+  "corpus_manifest": {
+    "path": "data/world_model_v4/corpora/s1_v11/manifest.json",
+    "sha256": "8fe33db30e438e9f5f3d7f7793a8040d14b56b0ae9f6de3fbdf428ac92ed8b26"
+  },
+  "evaluator_manifest": {
+    "path": "data/world_model_v4/eval/s1_v11/manifest.json",
+    "sha256": "414c62ab592b50392cbabea87740a023da3b80697101ddf0c615986ea8f9e41e"
+  },
+  "files": {
+    "test.jsonl": {
+      "row_count": 7250,
+      "sha256": "5814c36b44e9875f3857a65ebcea27813d415a649d880afa1597e263b5ae5d18"
+    },
+    "train.jsonl": {
+      "row_count": 58290,
+      "sha256": "56aff21cac8eb9d98683e66e3f369aa9db290c84b33fe81b29fee3299635991f"
+    },
+    "validation.jsonl": {
+      "row_count": 7250,
+      "sha256": "cbbf9e564780b7a9bc9338e915ee940d6d5de00128b48ad021652e1e72d85d47"
+    }
+  },
+  "stage_counts": {
+    "test": {
+      "s1_1": 1250,
+      "s1_2": 1375,
+      "s1_3": 1125,
+      "s1_4": 1000,
+      "s1_5": 375,
+      "s1_6": 625,
+      "s1_7": 750,
+      "s1_8": 500,
+      "s1_9": 250
+    },
+    "train": {
+      "s0_replay": 291,
+      "s1_1": 10000,
+      "s1_2": 11000,
+      "s1_3": 8999,
+      "s1_4": 8000,
+      "s1_5": 3000,
+      "s1_6": 5000,
+      "s1_7": 6000,
+      "s1_8": 4000,
+      "s1_9": 2000
+    },
+    "validation": {
+      "s1_1": 1250,
+      "s1_2": 1375,
+      "s1_3": 1125,
+      "s1_4": 1000,
+      "s1_5": 375,
+      "s1_6": 625,
+      "s1_7": 750,
+      "s1_8": 500,
+      "s1_9": 250
+    }
+  },
+  "panels": {
+    "validation": {
+      "validation_panel_id": "394bcee349f03f4eb414f88cdb2396957d75162f33e95efe3a75ddfa6d6be083",
+      "row_count": 7250
+    },
+    "test": {
+      "test_panel_id": "be9c2a8d76e91a5134d635fd5184d217920bd69fd855110fe9c940def3fc4d94",
+      "row_count": 7250
+    }
+  },
+  "length_gate": {
+    "max_length": 4096,
+    "excluded_train_rows": 1,
+    "max_tokens_by_model": {
+      "gpt_oss_120b": 4050,
+      "inkling": 3772
+    }
+  }
+}

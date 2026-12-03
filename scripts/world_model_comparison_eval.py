@@ -332,14 +332,126 @@ def evaluation_implementation_hashes():
     return {str(path.relative_to(ROOT)): file_sha256(path) for path in sorted(paths)}
 
 
-def load_panel(matrix, evaluated_stage, split, *, validation_report=None, export_dir=None):
+S1_LATTICE_OVERLAY_SCHEMA = "mentor-rl-world-model-s1-overlay-v11"
+
+
+def _lattice_s1_contract(contract_pin):
+    """Return the pinned overlaid S1 contract and its content-addressed v2 index."""
+    from runtime.world_model.s1_overlay import apply_s1_overlay
+    from runtime.world_model.source_index import SOURCE_INDEX_PREFIX
+    from runtime.world_model.contract import load_contract
+    overlay_pin = contract_pin["s1_overlay"]
+    overlay_path = ROOT / overlay_pin["path"]
+    if file_sha256(overlay_path) != overlay_pin["sha256"]:
+        raise ValueError("Frozen S1 overlay changed")
+    base_path = ROOT / contract_pin["path"]
+    contract, _ = apply_s1_overlay(load_contract(base_path), overlay_path, base_contract_path=base_path)
+    index = contract["source_index"]
+    path = ROOT / index["output_directory"] / f"{SOURCE_INDEX_PREFIX}{index['content_sha256']}.json.gz"
+    if not path.is_file():
+        raise ValueError("The pinned S1 source index is missing")
+    return contract, path
+
+
+def generation_config(matrix, stage):
+    """Bind a new checkpoint to unchanged generation settings and legacy rows."""
+    reference = matrix.get("generation_evaluation_config") if stage == matrix.get("stage") else None
+    if reference is None:
+        path = ROOT / EVAL_CONFIGS[stage]
+        return path, json.loads(path.read_text()), None
+    if stage != "s2" or set(reference) != {"path", "sha256"}:
+        raise ValueError("Only an explicitly pinned S2 generation configuration is supported")
+    path = ROOT / reference["path"]
+    config = _read_pinned_json(path, reference["sha256"])
+    previous = config["previous_evaluation_config"]
+    frozen = _read_pinned_json(ROOT / previous["path"], previous["sha256"])
+    for field in ("evaluation_contract", "model", "test_panel", "generation", "gate", "tracking"):
+        if config.get(field) != frozen.get(field):
+            raise ValueError("Frozen generation configuration changed: " + field)
+    if config.get("catalog_validation", {}).get("generation_scoring") is not False:
+        raise ValueError("Source-catalog validation is restricted to teacher-forced checks")
+    for name, digest in config["frozen_evaluator_files"].items():
+        if file_sha256(ROOT / name) != digest:
+            raise ValueError("Frozen evaluator changed: " + name)
+    return path, config, frozen
+
+
+def legacy_validation_source(config, frozen):
+    """Check the exact historical split, without projecting new catalog rows."""
+    declared = config["legacy_generation_validation"]
+    manifest_pin, data_pin = declared["corpus_manifest"], declared["validation_file"]
+    corpus = frozen["corpus"]
+    if (manifest_pin["sha256"] != corpus["manifest_sha256"]
+            or data_pin["sha256"] != corpus["validation_sha256"]
+            or data_pin["row_count"] != corpus["validation_rows"]
+            or declared.get("new_catalog_generation_scoring") is not False):
+        raise ValueError("Generation validation differs from the frozen legacy population")
+    manifest_path = ROOT / manifest_pin["path"]
+    expected_root = (ROOT / corpus["root"]).resolve()
+    data_path = ROOT / data_pin["path"]
+    if manifest_path.resolve() != expected_root / "manifest.json" or data_path.resolve() != expected_root / "validation.jsonl":
+        raise ValueError("Legacy generation validation source path changed")
+    manifest = _read_pinned_json(manifest_path, manifest_pin["sha256"])
+    details = manifest["files"]["validation.jsonl"]
+    if details["sha256"] != data_pin["sha256"] or details["row_count"] != data_pin["row_count"]:
+        raise ValueError("Legacy generation validation is detached from its manifest")
+    return manifest_path, manifest_pin["sha256"], data_path, data_pin, manifest["contract_routes"]
+
+
+def stratified_sample(questions, answers, *, rows, seed):
+    """Choose a proportional stratified sample of a sealed test panel.
+
+    Strata are question family x expected status (resolved, not found,
+    ambiguous, ...), so every scored branch keeps its population share and
+    the unweighted sample accuracy estimates the full panel's. Allocation is
+    proportional by largest remainder with at least one row per stratum.
+    Within a stratum, rows are ranked by SHA-256 of the seed and record ID, so
+    the sample is reproducible and independent of file order.
+    """
+    import math
+    strata = {}
+    for key, question in questions.items():
+        family = (question.get("metadata") or {}).get("question_family")
+        stratum = (str(family), str(answers[key].get("expected_status")))
+        strata.setdefault(stratum, []).append(key)
+    total = len(questions)
+    if type(rows) is not int or not len(strata) <= rows < total:
+        raise ValueError("A test sample needs at least one row per stratum and fewer rows than the panel")
+    exact = {stratum: rows * len(keys) / total for stratum, keys in strata.items()}
+    allocation = {stratum: max(1, math.floor(value)) for stratum, value in exact.items()}
+    by_remainder = sorted(strata, key=lambda stratum: (math.floor(exact[stratum]) - exact[stratum], stratum))
+    while sum(allocation.values()) < rows:
+        for stratum in by_remainder:
+            if sum(allocation.values()) < rows and allocation[stratum] < len(strata[stratum]):
+                allocation[stratum] += 1
+    while sum(allocation.values()) > rows:
+        largest = max(strata, key=lambda stratum: (allocation[stratum], stratum))
+        allocation[largest] -= 1
+    selected = set()
+    for stratum, keys in strata.items():
+        ranked = sorted(keys, key=lambda key: hashlib.sha256(f"{seed}:{key}".encode()).hexdigest())
+        selected.update(ranked[:allocation[stratum]])
+    identity = {"method": "proportional_stratified_family_status_v1", "seed": seed, "rows": rows,
+        "population_rows": total, "strata_fields": ["metadata.question_family", "answer.expected_status"],
+        "strata": [{"family": family, "expected_status": status, "population": len(strata[(family, status)]),
+                    "sample": allocation[(family, status)]} for family, status in sorted(strata)],
+        "selected_ids_sha256": stable_sha256(sorted(selected))}
+    return ({key: row for key, row in questions.items() if key in selected},
+            {key: row for key, row in answers.items() if key in selected}, identity)
+
+
+def load_panel(matrix, evaluated_stage, split, *, validation_report=None, export_dir=None, sample=None):
     """Load a frozen panel; sealed tests require this export's validation gate.
 
     ``matrix`` is the checkpoint's current-stage comparison configuration. For
     retention, pass an earlier ``evaluated_stage`` and ``split='test'``. S0/S1
     use their frozen validation panels; S2 uses all corrected v3 validation
     rows, projected by the same adapter that defines the training contract.
+    ``sample`` ({"rows", "seed"}) scores a stratified sample of a sealed test
+    panel under its own panel ID; validation panels are always complete.
     """
+    if sample is not None and split != "test":
+        raise ValueError("Only sealed test panels can be sampled")
     from runtime.world_model.contract import load_contract
     from scripts.world_model_s0_zero3 import load_matrix
     from scripts.world_model_comparison_data import resolve_baseline, corpus_context
@@ -367,8 +479,7 @@ def load_panel(matrix, evaluated_stage, split, *, validation_report=None, export
         stage_matrix = matrix
     else:
         stage_matrix, baseline = load_matrix(ROOT / f"config/world_model_{evaluated_stage}_model_comparison.json")
-    config_path = ROOT / EVAL_CONFIGS[evaluated_stage]
-    config = json.loads(config_path.read_text())
+    config_path, config, frozen = generation_config(matrix, evaluated_stage)
     contract, fixtures, runtime = load_contract(), {}, None
     source_index_sha256 = None
     if evaluated_stage == "s0":
@@ -401,6 +512,13 @@ def load_panel(matrix, evaluated_stage, split, *, validation_report=None, export
         if file_sha256(ROOT / contract_pin["path"]) != contract_pin["sha256"]:
             raise ValueError("Frozen S1 runtime contract changed")
         contract = load_contract(ROOT / contract_pin["path"])
+        source = config["source_index"]
+        source_path, source_index_sha256, runtime_split = ROOT / source["path"], source["sha256"], None
+        if (contract_pin.get("s1_overlay") or {}).get("schema_version") == S1_LATTICE_OVERLAY_SCHEMA:
+            # S1 v11+ rows use the overlaid contract (context IDs, lattice
+            # multiplex IDs) and the panel split's view of the v2 source index.
+            contract, source_path = _lattice_s1_contract(contract_pin)
+            source_index_sha256, runtime_split = file_sha256(source_path), split
         details = manifest[split]
         questions, raw_answers = _paired_rows(details)
         questions = {key: validate_question(row, contract, expected_split=split) for key, row in questions.items()}
@@ -410,10 +528,8 @@ def load_panel(matrix, evaluated_stage, split, *, validation_report=None, export
         if dict(counts) != details["family_counts"]:
             raise ValueError("Frozen S1 family coverage changed")
         validate_evidence_namespace(list(questions.values()))
-        source = config["source_index"]
-        source_index_sha256 = source["sha256"]
-        runtime = DeterministicEvidenceRuntime.from_source_index(ROOT / source["path"], contract=contract,
-            record_indexes={key: index for index, key in enumerate(questions)})
+        runtime = DeterministicEvidenceRuntime.from_source_index(source_path, contract=contract,
+            record_indexes={key: index for index, key in enumerate(questions)}, split=runtime_split)
     else:
         from scripts.build_world_model_s2_generation_bundle import _tool_fixture
         if split == "test":
@@ -427,13 +543,19 @@ def load_panel(matrix, evaluated_stage, split, *, validation_report=None, export
             questions = _read_pinned_rows(manifest_path.parent / details["questions_path"], details["questions_sha256"], "row_id")
             questions = {key: _validate_question(row, manifest["contract_routes"]) for key, row in questions.items()}
         else:
-            pin = baseline["corpus"]
-            manifest_path, manifest_sha = ROOT / pin["validation_manifest"], pin["validation_manifest_sha256"]
-            manifest = _read_pinned_json(manifest_path, manifest_sha)
-            routes = corpus_context(stage_matrix, baseline)["contract_routes"]
+            if frozen is not None:
+                manifest_path, manifest_sha, validation_path, data_pin, routes = legacy_validation_source(config, frozen)
+                manifest = _read_pinned_json(manifest_path, manifest_sha)
+                pin = {"validation_sha256": data_pin["sha256"], "validation_rows": data_pin["row_count"]}
+            else:
+                pin = baseline["corpus"]
+                manifest_path, manifest_sha = ROOT / pin["validation_manifest"], pin["validation_manifest_sha256"]
+                manifest = _read_pinned_json(manifest_path, manifest_sha)
+                routes = corpus_context(stage_matrix, baseline)["contract_routes"]
+                validation_path = ROOT / pin["validation_file"]
             # Stream projection: do not retain all complete training-style traces.
             questions, answers, digest = {}, {}, hashlib.sha256()
-            with (ROOT / pin["validation_file"]).open("rb") as stream:
+            with validation_path.open("rb") as stream:
                 for line in stream:
                     digest.update(line)
                     if not line.strip():
@@ -450,6 +572,14 @@ def load_panel(matrix, evaluated_stage, split, *, validation_report=None, export
             details["validation_panel_id"] = stable_sha256(details)
         fixtures = {key: _tool_fixture(answers[key], row) for key, row in questions.items()}
     panel_id = details.get(f"{split}_panel_id", details["questions_sha256"])
+    sample_identity = None
+    if sample is not None:
+        if set(sample) != {"rows", "seed"}:
+            raise ValueError("A test sample is declared by its row count and seed")
+        questions, answers, sample_identity = stratified_sample(questions, answers, **sample)
+        fixtures = {key: value for key, value in fixtures.items() if key in questions}
+        sample_identity["full_panel_id"] = panel_id
+        panel_id = stable_sha256({"full_panel_id": panel_id, "sample": sample_identity})
     identity = {"schema_version": "mentor-rl-comparison-evaluation-panel-v1",
         "stage": evaluated_stage, "split": split, "panel_id": panel_id,
         "row_count": len(questions), "evaluation_contract": manifest.get("evaluation_contract", config["evaluation_contract"]),
@@ -461,6 +591,8 @@ def load_panel(matrix, evaluated_stage, split, *, validation_report=None, export
         "implementation_sha256": evaluation_implementation_hashes()}
     if "validation_source_sha256" in details:
         identity["validation_source_sha256"] = details["validation_source_sha256"]
+    if sample_identity is not None:
+        identity["sample"] = sample_identity
     return EvaluationPanel(evaluated_stage, split, questions, answers, identity,
         dict(config["generation"]), dict(config["gate"]), contract, fixtures, runtime)
 

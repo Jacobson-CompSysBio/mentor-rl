@@ -244,7 +244,10 @@ class DeterministicEvidenceRuntime:
         *,
         contract: Mapping[str, Any],
         record_indexes: Mapping[str, int],
+        split: str | None = None,
     ) -> "DeterministicEvidenceRuntime":
+        """``split`` selects a context-lattice (v2) index's view for this panel."""
+
         holder: list[DeterministicEvidenceRuntime] = []
 
         def evidence_id_factory(channel: str) -> str:
@@ -256,6 +259,7 @@ class DeterministicEvidenceRuntime:
             path,
             contract=contract,
             evidence_id_factory=evidence_id_factory,
+            split=split,
         )
         result = cls(runtime, record_indexes)
         holder.append(result)

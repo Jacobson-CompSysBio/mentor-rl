@@ -81,7 +81,75 @@ def test_scalar_arrow_roundtrip_preserves_order_identity_and_all_evidence(row, r
     assert scalar['record_id'] == row['row_id'] and scalar['fact_id'] == row['metadata']['split_unit']
 
 
-@pytest.mark.parametrize('mutation', ['row_order', 'split', 'family', 'case', 'version', 'prompt',
+def test_multiple_routes_accept_each_complete_pinned_contract_without_changing_rows(row, routes):
+    family = row['metadata']['question_family']
+    alternate = deepcopy(row)
+    alternate['messages'][0]['content'] += ' A separately pinned source contract.'
+    alternate['metadata']['system_prompt_sha256'] = hashlib.sha256(
+        alternate['messages'][0]['content'].encode()).hexdigest()
+    alternate['metadata']['tool_contract_version'] += '_alternate'
+    alternate['tools'][0]['function']['description'] += ' Alternate source route.'
+    alternate_route = {'contract_version': alternate['metadata']['tool_contract_version'],
+        'system_prompt_sha256': alternate['metadata']['system_prompt_sha256'],
+        'tools_sha256': adapter.tools_sha256(alternate['tools'])}
+    multiple = {family: [alternate_route, routes[family]]}
+    for candidate in (row, alternate):
+        before = deepcopy(candidate)
+        scalar = adapter.flatten_row(candidate, expected_split='train', contract_routes=multiple)
+        assert json.loads(scalar['trace_json']) == candidate == before
+
+
+@pytest.mark.parametrize('component', ['contract_version', 'system_prompt_sha256', 'tools_sha256'])
+def test_multiple_routes_cannot_mix_components_from_different_entries(row, routes, component):
+    family = row['metadata']['question_family']
+    first, second = deepcopy(routes[family]), deepcopy(routes[family])
+    replacements = {'contract_version': first['contract_version'] + '_other',
+        'system_prompt_sha256': '0' * 64, 'tools_sha256': '1' * 64}
+    first[component] = replacements[component]
+    for key in second:
+        if key != component:
+            second[key] = replacements[key]
+    with pytest.raises(ValueError, match='differs from its pinned family contract'):
+        adapter.flatten_row(row, expected_split='train', contract_routes={family: [first, second]})
+
+
+@pytest.mark.parametrize('invalid', ['empty', 'duplicate', 'non_mapping', 'extra_key',
+    'missing_key', 'empty_version', 'invalid_hash', 'tuple'])
+def test_multiple_route_allowlists_reject_malformed_or_duplicate_entries(row, routes, invalid):
+    family = row['metadata']['question_family']
+    valid = routes[family]
+    malformed = deepcopy(valid)
+    if invalid == 'empty':
+        entries = []
+    elif invalid == 'duplicate':
+        entries = [valid, deepcopy(valid)]
+    elif invalid == 'non_mapping':
+        entries = [valid, None]
+    elif invalid == 'tuple':
+        entries = (valid,)
+    else:
+        if invalid == 'extra_key':
+            malformed['untrusted'] = True
+        elif invalid == 'missing_key':
+            del malformed['tools_sha256']
+        elif invalid == 'empty_version':
+            malformed['contract_version'] = ''
+        else:
+            malformed['tools_sha256'] = 'not_a_digest'
+        entries = [valid, malformed]
+    with pytest.raises(ValueError, match='production contract route'):
+        adapter.flatten_row(row, expected_split='train', contract_routes={family: entries})
+
+
+def test_multiple_routes_cannot_authorize_unpinned_or_self_reported_prompt_changes(row, routes):
+    family = row['metadata']['question_family']
+    row['messages'][0]['content'] += ' An unpinned instruction.'
+    row['metadata']['system_prompt_sha256'] = hashlib.sha256(row['messages'][0]['content'].encode()).hexdigest()
+    with pytest.raises(ValueError, match='differs from its pinned family contract'):
+        adapter.flatten_row(row, expected_split='train', contract_routes={family: [routes[family]]})
+
+
+@pytest.mark.parametrize('mutation', ['row_order', 'split', 'family', 'case', 'version', 'version_type', 'prompt',
     'prompt_hash', 'tools', 'route_tools', 'no_route', 'extra_user', 'response_name', 'supervision'])
 def test_scalar_adapter_rejects_contract_or_wire_drift(row, routes, mutation):
     if mutation == 'row_order':
@@ -94,6 +162,8 @@ def test_scalar_adapter_rejects_contract_or_wire_drift(row, routes, mutation):
         row['metadata']['catalog_case_id'] = 'S2.9.28'
     elif mutation == 'version':
         row['metadata']['tool_contract_version'] += '_changed'
+    elif mutation == 'version_type':
+        row['metadata']['tool_contract_version'] = []
     elif mutation == 'prompt':
         row['messages'][0]['content'] += ' Change the evidence interpretation.'
     elif mutation == 'prompt_hash':
@@ -122,7 +192,11 @@ def test_tool_route_hash_retains_definition_order(row):
     assert adapter.tools_sha256(reordered) != ordered
 
 
-def test_actual_tokenization_supervises_both_retry_thoughts_and_final_but_masks_source(row, routes, tokenizer):
+@pytest.mark.parametrize('multiple_routes', [False, True])
+def test_actual_tokenization_supervises_both_retry_thoughts_and_final_but_masks_source(
+        row, routes, tokenizer, multiple_routes):
+    if multiple_routes:
+        routes = {family: [route] for family, route in routes.items()}
     original = deepcopy(row)
     encoded = adapter.tokenize_row(row, tokenizer, expected_split='train', contract_routes=routes)
     assert row == original

@@ -27,6 +27,11 @@ def stage_name(matrix):
     return matrix.get("stage", "s0")
 
 
+def declared_s2_corpus(baseline):
+    """New source releases declare their complete corpus contract explicitly."""
+    return bool(baseline["corpus"].get("manifest_schema_version"))
+
+
 def resolve_baseline(matrix, baseline):
     """Resolve explicit, hash-pinned split overrides without changing a release."""
     stage = stage_name(matrix)
@@ -43,6 +48,38 @@ def resolve_baseline(matrix, baseline):
     if override and (stage != "s2" or set(override) != allowed):
         raise ValueError("Only an explicit complete S2 validation override is supported")
     if stage == "s2":
+        if declared_s2_corpus(result):
+            if override:
+                raise ValueError("A declared S2 corpus uses its native validation split")
+            # Keep scheduler/cache planning independent of the model/runtime
+            # stack. The native tokenizer path additionally runs the shared
+            # corpus loader before it reads any rows.
+            manifest = json.loads(manifest_path.read_text())
+            expected = {"schema_version": corpus["manifest_schema_version"],
+                        "production_id": corpus["production_id"], "build_id": corpus["build_id"],
+                        "max_length": corpus["max_length"]}
+            if any(manifest.get(key) != value for key, value in expected.items()):
+                raise ValueError("The declared S2 corpus identity or context limit changed")
+            if corpus["max_length"] != matrix["shared_settings"]["max_length"]:
+                raise ValueError("The declared S2 context differs from this training recipe")
+            for split in ("train", "validation"):
+                name = corpus[f"{split}_file"]
+                if not isinstance(name, str) or Path(name).name != name:
+                    raise ValueError("The declared S2 split must name a local corpus file")
+                details = manifest["files"][name]
+                if (details["sha256"] != corpus[f"{split}_sha256"]
+                        or details["row_count"] != corpus[f"{split}_rows"]
+                        or manifest["splits"][split]["rows"] != corpus[f"{split}_rows"]
+                        or manifest["max_tokens"][split] != corpus["max_tokens"][split]):
+                    raise ValueError("The declared S2 split differs from its immutable manifest")
+            if (corpus["training_mix"] != manifest["training_mix"]
+                    or corpus["test_panel_id"] != manifest["panel_id"]
+                    or corpus.get("truncation_allowed") is not False
+                    or manifest.get("truncation_applied") is not False
+                    or manifest.get("test_bodies_decoded") is not False
+                    or manifest.get("corpus_data_ready") is not True):
+                raise ValueError("The declared S2 corpus is not a complete ready release")
+            return result
         if not override:
             raise ValueError("S2 v3 requires validation reasoning in the v3 style")
         path = ROOT / override["validation_manifest"]
@@ -66,8 +103,12 @@ def resolve_baseline(matrix, baseline):
 def corpus_context(matrix, baseline):
     stage = stage_name(matrix)
     if stage == "s2":
-        from runtime.world_model.s2_training_v3 import load_corpus_manifest
-        manifest = load_corpus_manifest(ROOT / baseline["corpus"]["root"] / "manifest.json")
+        if declared_s2_corpus(baseline):
+            from runtime.world_model.s2_training_v4 import load_corpus_manifest
+            manifest = load_corpus_manifest(ROOT / baseline["corpus"]["root"] / "manifest.json", corpus=baseline["corpus"])
+        else:
+            from runtime.world_model.s2_training_v3 import load_corpus_manifest
+            manifest = load_corpus_manifest(ROOT / baseline["corpus"]["root"] / "manifest.json")
         return {"contract_routes": manifest["contract_routes"]}
     return {}
 

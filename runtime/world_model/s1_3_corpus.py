@@ -41,11 +41,12 @@ from .s1_overlay import (
     apply_s1_overlay,
     apply_train_form_counts,
     overlay_pin,
+    validation_train_style,
 )
 from .s1_prompt_banks import (
     LATER_STEP_CUES, identity_prompts, load_choice_replies, prompt_bank_manifest,
 )
-from .source_index import check_source_index
+from .source_index import check_source_index, multiplex_gene_ids
 from .sources import file_sha256
 from .tools import (
     MEMBERSHIP_TOOL,
@@ -57,6 +58,8 @@ from .tools import (
 
 CORPUS_SCHEMA_VERSION = "mentor-rl-world-model-s1-3-corpus-v1"
 MANIFEST_SCHEMA_VERSION = "mentor-rl-world-model-s1-3-manifest-v1"
+# The multiplex S1.3 questions name; build_corpus sets it from the contract
+# (S1 v10: full_brain_multiplex_v1; S1 v11: the lattice context brain:all:all:v1).
 MULTIPLEX_ID = "full_brain_multiplex_v1"
 
 FORM_BY_BUCKET = {
@@ -140,6 +143,12 @@ class Scenario:
     reply_index: int | None = None
     multiplex_in_harness: bool = False
     paired_success_id: str | None = None
+    # Validation rows can use the training reasoning style (AGENTS.md); not part of scenario_id.
+    train_style_reasoning: bool = False
+
+    @property
+    def reviewed_reasoning(self) -> bool:
+        return self.split == "train" or self.train_style_reasoning
 
     @property
     def source_trace(self) -> str:
@@ -287,7 +296,10 @@ def build_fact_pools(
         seed=int(s0_settings["assignment_seed"]),
     )
     genes_by_id = payload["genes_by_id"]
-    multiplex_gene_ids = set(payload["multiplex_gene_ids"])
+    multiplex_genes = {
+        split: frozenset(multiplex_gene_ids(payload, split))
+        for split in ("train", "validation", "test")
+    }
     ids_by_symbol: dict[str, list[str]] = defaultdict(list)
     for gene_id, values in genes_by_id.items():
         if values[0] is not None:
@@ -314,7 +326,7 @@ def build_fact_pools(
             present_ids = tuple(
                 gene_id
                 for gene_id in candidate_ids
-                if gene_id in multiplex_gene_ids
+                if gene_id in multiplex_genes[split]
             )
             outcome = (
                 "keeps_one"
@@ -766,8 +778,16 @@ def select_scenarios(
             by_form[form] = items
             scenarios.extend(items)
 
+        # Failures replace rows of the membership forms present in this split;
+        # a train-only form contributes none to the held-out splits.
+        source_pools = {
+            name: share for name, share in FAILURE_SOURCE_SHARES.items()
+            if int(counts[{"keeps_one": 5, "keeps_several": 6, "keeps_none": 7}[name]]) > 0
+        }
+        pool_total = sum(_fraction(share) for share in source_pools.values())
         failure_counts = largest_remainder_counts(
-            int(counts[10]), FAILURE_SOURCE_SHARES
+            int(counts[10]),
+            {name: _fraction(share) / pool_total for name, share in source_pools.items()},
         )
         failures: list[Scenario] = []
         failure_frame_offset = 0
@@ -906,6 +926,25 @@ def _choice_users(
             text = f"{CHOICE_STANDALONE_SCOPE} {text}"
         users.append(text)
     return users[0], users[1]
+
+
+def _choice_placement(
+    scenario: Scenario, assignments: Mapping[str, tuple[str, int]] | None,
+) -> str | None:
+    """Return where a form-8 row states its scope.
+
+    Training rows carry an assigned placement. A validation row rendered in the
+    training style keeps its own prompts, which repeat the framing wrapper in
+    both user turns, so its scope placement is "both".
+    """
+
+    placement = (assignments or {}).get(scenario.scenario_id, (None, 0))[0]
+    if (
+        placement is None and assignments and scenario.form == 8
+        and scenario.split != "train" and scenario.train_style_reasoning
+    ):
+        return "both"
+    return placement
 
 
 def _choice_thinking(
@@ -1259,10 +1298,10 @@ def build_row(
     ``user_choice_reasoning`` replaces only form 8's final training thought.
     """
 
-    name_cue = train_multiplex_reasoning and scenario.split == "train"
+    name_cue = train_multiplex_reasoning and scenario.reviewed_reasoning
     member_reasoning = (
         {5: single_membership_reasoning, 6: multiple_membership_reasoning, 7: no_membership_reasoning}.get(scenario.form)
-        if scenario.split == "train" else None
+        if scenario.reviewed_reasoning else None
     )
     keep_tool_fields = bool(
         membership_answers and membership_answers["keep_tool_fields"]
@@ -1351,7 +1390,7 @@ def build_row(
                     " The result has exactly gene_id, gene_symbol, and "
                     "candidate_gene_ids."
                 )
-            if user_choice_reasoning is not None and scenario.split == "train":
+            if user_choice_reasoning is not None and scenario.reviewed_reasoning:
                 final_thinking = user_choice_reasoning[scenario.framing].format(
                     gene_id=chosen, symbol=symbol,
                 )
@@ -1411,7 +1450,7 @@ def build_row(
             final_thinking = _no_multiplex_thinking(
                 output, form=scenario.form, name_cue=name_cue
             )
-            if scenario.split == "train" and scenario.form in {1, 4} and final_reasoning is not None:
+            if scenario.reviewed_reasoning and scenario.form in {1, 4} and final_reasoning is not None:
                 final_thinking = final_reasoning.format(
                     symbol=output["gene_symbol"], count=len(output["candidate_gene_ids"]),
                 )
@@ -1734,8 +1773,8 @@ def filter_row_thinking(
     """Check visible evidence, including the explicitly permitted retry outcomes."""
 
     if membership_retry_case is not None:
-        if scenario.split != "train" or scenario.form != 10:
-            raise CorpusBuildError("membership retry thinking is scoped to training form 10")
+        if not scenario.reviewed_reasoning or scenario.form != 10:
+            raise CorpusBuildError("membership retry thinking is scoped to training-style form 10")
         audit_membership_retry_row(row, membership_retry_case, framing=scenario.framing)
     messages = row["messages"]
     user_indexes = [
@@ -1777,7 +1816,7 @@ def filter_row_thinking(
         lowered = thinking.casefold()
         schema_text = lowered
         if (
-            scenario.split == "train" and scenario.form == 8 and user_choice_reasoning
+            scenario.reviewed_reasoning and scenario.form == 8 and user_choice_reasoning
             and message is messages[-1]
             and thinking == (
                 _choice_thinking(
@@ -2320,7 +2359,8 @@ def audit_rows(
         if len(rows) != len(scenarios):
             raise CorpusBuildError(f"{split} rows and scenarios differ")
         forms = Counter(int(row["metadata"]["form"]) for row in rows)
-        if dict(sorted(forms.items())) != dict(expected_counts[split]):
+        expected_forms = {form: count for form, count in expected_counts[split].items() if count}
+        if dict(sorted(forms.items())) != dict(sorted(expected_forms.items())):
             raise CorpusBuildError(f"{split} form counts changed")
         expected_frames = largest_remainder_counts(
             len(rows), framing_shares
@@ -2362,6 +2402,12 @@ def audit_rows(
             row_ids.add(row_id)
             units.update(scenario.split_units)
             retry_case = (train_retry_cases or {}).get(scenario.scenario_id) if split == "train" else None
+            if (
+                split != "train" and scenario.train_style_reasoning
+                and scenario.form == 10 and train_retry_cases
+            ):
+                # Training-style validation failures use the no-retry thoughts.
+                retry_case = "no_retry"
             recovered = retry_case == "recovered"
             if retry_case:
                 audit_membership_retry_row(row, retry_case, framing=scenario.framing)
@@ -2369,7 +2415,7 @@ def audit_rows(
                     raise CorpusBuildError("membership recovery changed the source outcome")
             thinking_steps += filter_row_thinking(
                 row, scenario, user_choice_reasoning=user_choice_reasoning, membership_retry_case=retry_case,
-                choice_placement=(train_choice_assignments or {}).get(scenario.scenario_id, (None, 0))[0],
+                choice_placement=_choice_placement(scenario, train_choice_assignments),
                 train_targeted_v10=train_targeted_v10,
             )
             changed_case += scenario.input_value != scenario.fact.gene_symbol
@@ -2560,6 +2606,8 @@ def audit_rows(
         outcome_counts[split] = dict(sorted(membership_outcomes.items()))
         split_placements: dict[str, dict[str, int]] = {}
         for form in (5, 6, 7, 10):
+            if not expected_counts[split].get(form):
+                continue  # a train-only form has no held-out rows
             form_counts_by_placement = {}
             for placement in ("harness", "user_task"):
                 key = f"S1.3.{form}:{placement}"
@@ -2609,6 +2657,10 @@ def audit_rows(
             raise CorpusBuildError(f"{split} earlier-turn structure changed")
         earlier_turn_counts[split] = earlier_result
 
+        # An outcome with no rows in this split (a train-only form) has no cues to compare.
+        membership_cues = {name: cues for name, cues in membership_cues.items() if cues}
+        raw_membership_cues = {name: cues for name, cues in raw_membership_cues.items() if cues}
+        successful_membership_cues = {name: cues for name, cues in successful_membership_cues.items() if cues}
         shared_cues = set.intersection(*membership_cues.values())
         cue_result = {
             name: len(cues) for name, cues in membership_cues.items()
@@ -2670,6 +2722,8 @@ def audit_rows(
         )
         template_counts[split] = dict(sorted(coverage.items()))
         for form in range(1, 11):
+            if not expected_counts[split].get(form):
+                continue  # a train-only form has no held-out rows
             frames = (
                 ("direct",)
                 if form == 1
@@ -2827,6 +2881,9 @@ def build_corpus(
     their rows do not change. The S1 v5 overlay also sets the S1.3.5 to
     S1.3.7 answers in every split, and the training reasoning and form counts.
     """
+    global MULTIPLEX_ID
+    MULTIPLEX_ID = str(contract["coordinate_system"]["multiplex_id"])
+
 
     source_index_path = source_index_path.resolve()
     payload = check_source_index(source_index_path, contract)
@@ -2876,6 +2933,45 @@ def build_corpus(
         split: form_counts(row_counts[split], settings, curriculum)
         for split in ("train", "validation", "test")
     }
+    # A form whose held-out pools are empty in this graph trains only; its
+    # validation and test rows go to the recipient forms in proportion to
+    # their counts. (S1 v11: no held-out symbol keeps several candidates.)
+    for form, recipients in settings.get("train_only_forms", {}).items():
+        for split in ("validation", "test"):
+            counts = dict(shared_counts[split])
+            moved, counts[int(form)] = counts[int(form)], 0
+            base = sum(counts[int(recipient)] for recipient in recipients)
+            extra = largest_remainder_counts(
+                moved,
+                {int(r): Fraction(counts[int(r)], base) for r in recipients},
+            )
+            for recipient, rows in extra.items():
+                counts[recipient] += rows
+            # Keep the split's direct/step balance: each form alternates from
+            # its own first framing, so shift one row between recipients if
+            # the move changed which forms have odd counts.
+            def excess(values: Mapping[int, int]) -> int:
+                return sum(
+                    (sequence := _framing_sequence(count, form)).count("direct") - sequence.count("step")
+                    for form, count in values.items()
+                )
+            if excess(counts) != excess(shared_counts[split]):
+                for giver in recipients:
+                    for taker in recipients:
+                        trial = dict(counts)
+                        if giver == taker or trial[int(giver)] == 0:
+                            continue
+                        trial[int(giver)] -= 1
+                        trial[int(taker)] += 1
+                        if excess(trial) == excess(shared_counts[split]):
+                            counts = trial
+                            break
+                    else:
+                        continue
+                    break
+                else:
+                    raise CorpusBuildError(f"moving form {form} rows cannot keep the {split} framing balance")
+            shared_counts[split] = counts
     counts_by_split = dict(shared_counts)
     if "train_form_counts" in settings:
         counts_by_split["train"] = apply_train_form_counts(
@@ -2918,6 +3014,11 @@ def build_corpus(
         balanced_splits=balanced_splits,
         train_decorrelate=bool(settings.get("train_decorrelate")),
     )
+    if validation_train_style(settings):
+        scenarios_by_split["validation"] = [
+            replace(item, train_style_reasoning=True)
+            for item in scenarios_by_split["validation"]
+        ]
     choice_assignments = (
         _choice_assignments(scenarios_by_split["train"], seed=seed, reply_count=len(choice_replies))
         if train_targeted_v9 else {}
@@ -2940,11 +3041,20 @@ def build_corpus(
             balanced_splits=balanced_splits,
         )["train"]
         build_order = ("validation", "test", "train")
-    runtime = WorldModelToolRuntime.from_source_index(
-        source_index_path,
-        contract=contract,
-        evidence_id_factory=EvidenceSequence(),
-    )
+    # One runtime per split, sharing one evidence sequence: a context-lattice
+    # index answers membership from that split's view of the multiplex.
+    evidence_ids = EvidenceSequence()
+    lattice_index = "multiplex" in payload
+    runtimes = {
+        split: WorldModelToolRuntime.from_source_index(
+            source_index_path,
+            contract=contract,
+            evidence_id_factory=evidence_ids,
+            split=split if lattice_index else None,
+        )
+        for split in ("train", "validation", "test")
+    }
+    runtime = runtimes["train"]
     tools = tool_definitions(contract)
     for scenario in replay:
         build_row(
@@ -2961,7 +3071,7 @@ def build_corpus(
         for scenario in scenarios_by_split[split]:
             row, row_evidence = build_row(
                 scenario,
-                runtime=runtime,
+                runtime=runtimes[split],
                 contract=contract,
                 tools=tools,
                 prompts=(train_form_prompts.get(scenario.form, prompts) if split == "train" else prompts),
@@ -2991,6 +3101,16 @@ def build_corpus(
                     scenario, placement, user_choice_reasoning,
                     train_targeted_v10=train_targeted_v10,
                 )
+            elif (
+                scenario.train_style_reasoning and scenario.form == 8
+                and choice_assignments and user_choice_reasoning is not None
+            ):
+                # Same reviewed choice thought as training, bound to this row's
+                # own prompts (scope wrapper in both user turns).
+                row["messages"][-1]["thinking"] = _choice_thinking(
+                    scenario, "both", user_choice_reasoning,
+                    train_targeted_v10=train_targeted_v10,
+                )
             rows.append(row)
             evidence_calls.extend(row_evidence)
         rows_by_split[split] = rows
@@ -3001,7 +3121,10 @@ def build_corpus(
     if retry_pin:
         policy = load_membership_retry_policy(retry_pin)
         scenarios = scenarios_by_split["train"]
-        retry_cases = assign_membership_retry_cases([s for s in scenarios if s.form == 10])
+        retry_cases = assign_membership_retry_cases(
+            [s for s in scenarios if s.form == 10],
+            cover_branches=bool(settings.get("membership_retry_cover_branches")),
+        )
         if Counter(retry_cases.values()) != policy["case_counts"]:
             raise CorpusBuildError("membership retry allocation changed")
         successes = {s.scenario_id: row for s, row in zip(scenarios, rows_by_split["train"], strict=True) if s.form in {5, 6, 7}}
@@ -3018,6 +3141,21 @@ def build_corpus(
             retry_coverage[f"{scenario.fact.membership_outcome}:{case}:{scenario.framing}:{'harness' if scenario.multiplex_in_harness else 'task'}"] += 1
         if len(retry_coverage) != 36:
             raise CorpusBuildError("membership retry coverage lost an outcome/framing/placement branch")
+        if validation_train_style(settings):
+            # Validation failures make no retry, so they take the reviewed
+            # no-retry thoughts. Their tool outputs and answers stay unchanged.
+            for index, scenario in enumerate(scenarios_by_split["validation"]):
+                if scenario.form != 10:
+                    continue
+                original = rows_by_split["validation"][index]
+                row, evidence = render_membership_retry_case(
+                    original, success=original, case="no_retry",
+                    runtime=runtimes["validation"], policy=policy,
+                )
+                if evidence:
+                    raise CorpusBuildError("a no-retry render produced evidence")
+                row["messages"][-1]["content"] = original["messages"][-1]["content"]
+                rows_by_split["validation"][index] = row
 
     evidence_ids = [item[0] for item in evidence_calls]
     if len(evidence_ids) != len(set(evidence_ids)):
@@ -3169,6 +3307,8 @@ def build_corpus(
                 for split, path in paths.items()
             },
         }
+        if validation_train_style(settings):
+            manifest["validation_reasoning"] = "train_style"
         if retry_pin:
             manifest["train_membership_retries"] = {
                 **dict(retry_pin), "case_counts": dict(Counter(retry_cases.values())),

@@ -111,11 +111,11 @@ def code_identity():
         "scripts/world_model_comparison_runtime.py",
         "scripts/world_model_comparison_tracking.py",
         "scripts/inkling_training_memory.py",
-        "scripts/moe_reentrant_checkpointing.py",
         "scripts/inkling_zero3_fetch.py",
         "scripts/world_model_comparison_parallel.py", "scripts/tp_ep_autograd.py",
         "runtime/world_model/s2_production_adapter.py", "runtime/world_model/s2_production_replay.py",
         "runtime/world_model/s2_3_tokens.py", "runtime/world_model/s2_training_v3.py",
+        "runtime/world_model/s2_training_v4.py",
     ]
     return {name: file_sha256(ROOT / name) for name in names}
 
@@ -686,6 +686,17 @@ def main():
         with measure_phase("export"):
             export_weights(model, tokenizer, final_export, rank, state, parallel=parallel)
         publish_generation_snapshot(final_export)
+    routing_replay = getattr(model, "_routing_replay_statistics", None)
+    if routing_replay is not None and parallel is not None:
+        # Every rank of a TP group counts that group's adopted rank-0 routes;
+        # summing over the world and dividing by TP size totals all groups.
+        adopted = torch.tensor([routing_replay.get("tp_route_adoptions", 0),
+                                routing_replay.get("tp_route_adopted_tokens", 0)],
+                               dtype=torch.int64, device=engine.device)
+        torch.distributed.all_reduce(adopted)
+        routing_replay = dict(routing_replay,
+                              all_groups_tp_route_adoptions=int(adopted[0]) // parallel.tp_size,
+                              all_groups_tp_route_adopted_tokens=int(adopted[1]) // parallel.tp_size)
     if rank == 0:
         prune_recovery_checkpoints(output, state, recovery_policy["keep"] if recovery_policy else 1)
         write_json(output / "training_summary.json", dict(
@@ -701,7 +712,7 @@ def main():
             runtime_environment=runtime_environment,
             activation_offload=(model._inkling_memory_policy.snapshot()
                                 if arm["model"] == "inkling" else None),
-            routing_replay=getattr(model, "_routing_replay_statistics", None),
+            routing_replay=routing_replay,
             resume_verification=resume_verification,
         ))
         if wandb_run is not None:

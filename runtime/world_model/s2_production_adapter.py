@@ -1,6 +1,7 @@
 """Project the mixed S2 production corpus onto trainer and evaluator interfaces.
 
-Family routes bind each S2 row to its manifest-pinned prompt, tools, and overlay.
+Family routes bind each S2 row to one complete manifest-pinned prompt, tools, and
+overlay combination. A family may retain several exact historical/current routes.
 Historical replay keeps its explicit legacy instruction and original evidence.
 The canonical complete-trace serializer supplies current-turn token supervision.
 """
@@ -107,14 +108,27 @@ def _validate_row(row, *, expected_split, contract_routes):
     if (meta.get('split') != expected_split or meta.get('schema_version') != SCHEMA_VERSION
             or meta.get('supervision') != 'current_turn_assistant_only'):
         raise ValueError('the S2 source split, schema, or supervision changed')
-    route = contract_routes.get(family) if isinstance(contract_routes, Mapping) else None
-    if not isinstance(route, Mapping) or set(route) != {'contract_version', 'system_prompt_sha256', 'tools_sha256'}:
+    routes = contract_routes.get(family) if isinstance(contract_routes, Mapping) else None
+    if isinstance(routes, Mapping):
+        routes = [routes]
+    if not isinstance(routes, list) or not routes:
         raise ValueError('the S2 family has no exact production contract route')
+    identities = set()
+    for route in routes:
+        if (not isinstance(route, Mapping)
+                or set(route) != {'contract_version', 'system_prompt_sha256', 'tools_sha256'}
+                or not isinstance(route['contract_version'], str) or not route['contract_version']
+                or any(not isinstance(route[key], str) or re.fullmatch(r'[0-9a-f]{64}', route[key]) is None
+                       for key in ('system_prompt_sha256', 'tools_sha256'))):
+            raise ValueError('the S2 family has no exact production contract route')
+        identity = (route['contract_version'], route['system_prompt_sha256'], route['tools_sha256'])
+        if identity in identities:
+            raise ValueError('the S2 family has duplicate production contract routes')
+        identities.add(identity)
     prompt_hash = hashlib.sha256(row['messages'][0]['content'].encode()).hexdigest()
-    if (not isinstance(route['contract_version'], str) or not route['contract_version']
-            or meta.get('tool_contract_version') != route['contract_version']
-            or prompt_hash != route['system_prompt_sha256'] or prompt_hash != meta.get('system_prompt_sha256')
-            or tools_sha256(row['tools']) != route['tools_sha256']):
+    if (prompt_hash != meta.get('system_prompt_sha256')
+            or not isinstance(meta.get('tool_contract_version'), str)
+            or (meta.get('tool_contract_version'), prompt_hash, tools_sha256(row['tools'])) not in identities):
         raise ValueError('the S2 row differs from its pinned family contract')
     return meta
 

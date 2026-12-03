@@ -34,21 +34,22 @@ stages:
       - version: v4
         model: gpt-oss-120b
         method: full fine-tune
-        note: Model comparison, 184 nodes (training 5980112). Only the validation panel is scored (re-eval 5984308); the sealed S0 test has not been run for this checkpoint.
+        note: Model comparison, 184 nodes (training 5980112). Validation scored 4,096 of 4,096 (re-eval 5984308).
         report: data/world_model_v4/checkpoints/model_comparison_tp184/20261123T230031Z/oss120b-s0-full/s0/validation-s0/metrics.json
         test_config: config/world_model_s0_120b_test_v4_final_512n.json
         wandb: jail-ai/mentor-sft/oss120b-s0-full-train-5980112
       - version: v4
         model: Inkling
         method: LoRA r32
-        note: Training 6030829 reached step 94 of 270 before its 12-hour limit; resumed from that checkpoint as 6040265 (2026-11-30), continuing across 12-hour allocations.
+        note: Training resumed across allocations. The final alarm watcher 6069467 completed and export 6070337 is queued.
         report: null
         wandb: jail-ai/mentor-sft/inkling-s0-lora-r32-train-6030829
       - version: v4
         model: Inkling
         method: full fine-tune
-        note: Training continues across 12-hour allocations (6030840, 6036043, 6038657).
-        report: null
+        note: "Step 90 passed the sampled sealed test (4,096/4,096). Earlier validation scored 4,068/4,096 and failed its gate. The handoff used an explicit validation override."
+        report: data/world_model_v4/checkpoints/inkling_full_repair/20261129T173610Z/inkling-s0-full/s0/test-s0/metrics.json
+        test_config: config/world_model_s0_120b_test_v4_final_512n.json
         wandb: jail-ai/mentor-sft/inkling-s0-full-train-6030840
     contract: runtime/world_model/contract.yaml
     descriptions: dashboard/descriptions/S0.yaml
@@ -58,9 +59,9 @@ stages:
 
   - stage: S1
     title: Lattice coordinate system
-    status: gated   # v10 passed structured_95_v1, 2026-10-26
+    status: training
     adapter: s1_contract_v1
-    current: v10   # the stage page opens on this version against the one before it
+    current: v11
     # Oldest first. summary: one line on what the version changed; without it,
     # the overlay's first comment line is used when the overlay is on this branch.
     # repo_root: the checkout a version was built in, when it is not this one.
@@ -113,6 +114,14 @@ stages:
         corpus_root: data/world_model_v4/corpora/s1_v10
         overlay: runtime/world_model/s1_v10.yaml
         gate_report: data/world_model_v4/eval_runs/s1_v10_120b_32n_test_structured95/oss120b-plain-base-tokenizer-lora-r32/slurm-5768597/report/test_metrics.json
+      - version: v11
+        corpus_root: data/world_model_v4/corpora/s1_v11
+        overlay: runtime/world_model/s1_v11.yaml
+        summary: >-
+          Split-specific full-brain lattice views, new context ID parsing,
+          and lattice-backed layer tag and graph questions. The length-gated build has
+          58,290 training rows and 7,250 rows in each held-out split.
+        gate_report: null
     # The Models tab: each model trained on a corpus version, scored on that
     # version's panel. Pin every run; the first scored entry of a version is the
     # reference the others are compared with. report: null shows as pending.
@@ -140,6 +149,21 @@ stages:
         method: full fine-tune
         note: Waits for the Inkling S0 full fine-tune.
         report: null
+      - version: v11
+        model: gpt-oss-120b
+        method: LoRA r32
+        note: Initial training 6069481 was cancelled after the cache failure. Alarm smoke 6070001 is queued.
+        report: null
+      - version: v11
+        model: gpt-oss-120b
+        method: full fine-tune
+        note: Corpus cache 6069681 completed. Qualification 6069682, training 6069683 and evaluations 6069684–6069686 are queued.
+        report: null
+      - version: v11
+        model: Inkling
+        method: full fine-tune
+        note: Training 6069687 is queued behind the Inkling qualification chain.
+        report: null
     evaluator_root: null   # test.jsonl lives in the corpus
     contract: runtime/world_model/contract.yaml
     descriptions: dashboard/descriptions/S1.yaml
@@ -151,11 +175,8 @@ stages:
     sample_seed: 0
 
   - stage: S2
-    status: evaluated   # v3 scored 81.38% structured accuracy and failed structured_95_v1, 2026-11-20
-    # v3 scores highest (81.38%), above v1 (80.58%) and v2-nl (70.26%). The page
-    # leads with the best version, so its Compare and Question types tabs open on
-    # v2-nl against v3.
-    current: v3
+    status: candidate
+    current: v6
     versions:
       - version: v1
         corpus_root: data/world_model_v4/corpora/s2_production_v1_8k
@@ -194,6 +215,27 @@ stages:
         # updates). Evaluation slurm-5954314 failed the 95% gate and exited 1
         # after writing its report.
         gate_report: data/world_model_v4/eval_runs/s2_v3_120b_test/oss120b-plain-base-tokenizer-lora-r32/slurm-5954314/report/metrics.json
+      - version: v4
+        corpus_root: data/world_model_v4/corpora/s2_production_v4_8k
+        summary: >-
+          v3's rows with balanced request gene order and contrastive and
+          valid-versus-invalid pairs inside the 512-row quota (13,630 S2 rows
+          rebuilt), and every S2 row's reasoning rewritten as natural language
+          with stated checks, call plans, decision reasons and worked
+          derivations. Validation was re-rendered in v4 style. The sealed
+          test scored 20,707 of 25,216 (82.12%), below the 95% gate.
+        gate_report: data/world_model_v4/eval_runs/s2_v4_120b_test/oss120b-plain-base-tokenizer-lora-r32/slurm-5987029/report/metrics.json
+      - version: v5
+        corpus_root: data/world_model_v4/corpora/s2_production_v5_8k
+        summary: Source-assembled production version. The completed LoRA run has a generation alarm result and awaits a promotion result.
+        gate_report: null
+      - version: v6
+        source_receipt: config/corpora/s2_v6_lattice_receipt.json
+        summary: >-
+          Verified lattice-sampled candidates cover 379 cases across all 13 families,
+          with 12,746 fresh training and 8,340 fresh validation traces. Production replay,
+          assembly and a frozen lattice promotion panel are pending.
+        gate_report: null
     # The Models tab: each model trained on a corpus version, scored on that
     # version's panel. Pin every run; the first scored entry of a version is the
     # reference the others are compared with. report: null shows as pending.
@@ -208,6 +250,27 @@ stages:
       - {version: v3, model: gpt-oss-120b, method: full fine-tune, report: null}
       - {version: v3, model: Inkling, method: LoRA r32, report: null}
       - {version: v3, model: Inkling, method: full fine-tune, report: null}
+      - {version: v4, model: gpt-oss-120b, method: LoRA r32, report: data/world_model_v4/eval_runs/s2_v4_120b_test/oss120b-plain-base-tokenizer-lora-r32/slurm-5987029/report/metrics.json}
+      - version: v5
+        model: gpt-oss-120b
+        method: LoRA r32
+        note: Training 6042418 completed 1,243 updates. The final diagnostic generation alarm scored 208/394 (52.8%). Legacy validation 6045961 was cancelled.
+        report: null
+      - version: v5
+        model: gpt-oss-120b
+        method: full fine-tune
+        note: Qualification 6042412 failed with a HIP kernel error. Dependent training 6042413 was cancelled.
+        report: null
+      - version: v6
+        model: gpt-oss-120b
+        method: LoRA r32
+        note: Awaiting the production corpus and a qualified S1 v11 LoRA checkpoint.
+        report: null
+      - version: v6
+        model: gpt-oss-120b
+        method: full fine-tune
+        note: Awaiting the production corpus, a qualified S1 v11 full checkpoint, and native qualification.
+        report: null
     # The S2 code and documents are on s2-dashboard, in the main checkout.
     # Each family has its own contract (manifest.json contract_routes).
     contract:

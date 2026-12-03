@@ -26,6 +26,10 @@ if str(ROOT) not in sys.path:
 from scripts.world_model_s0_comparison import file_sha256
 
 GATE_SCHEMA = "mentor-rl-curriculum-parent-validation-v1"
+# A user-approved exception for a complete validation panel that missed its
+# gate. It names exactly the failed checks; any other failure still rejects.
+GATE_OVERRIDE_SCHEMA = "mentor-rl-curriculum-parent-validation-override-v1"
+NON_OVERRIDABLE_CHECKS = frozenset({"complete_coverage", "network_disabled", "promotion_eligible"})
 COMPLETION_IDENTITY_FIELDS = (
     "run_id", "matrix_sha256", "cache_key", "code_sha256", "stack",
     "stage", "model", "mode", "lora", "model_identity", "tokenizer_hashes",
@@ -99,7 +103,12 @@ def _read_export(parent_dir: Path, *, allow_tiny: bool = False,
     return identity, file_sha256(receipt)
 
 
-def _validation_metrics(report_path: Path, export: dict, receipt_sha256: str) -> dict:
+def _failed_checks(checks) -> set:
+    return {name for name, value in checks.items() if value is not True}
+
+
+def _validation_metrics(report_path: Path, export: dict, receipt_sha256: str,
+                        overridden_checks: frozenset = frozenset()) -> dict:
     report = json.loads(Path(report_path).read_text())
     metrics = report.get("metrics", report)
     if not isinstance(metrics, dict):
@@ -114,8 +123,14 @@ def _validation_metrics(report_path: Path, export: dict, receipt_sha256: str) ->
             raise ValueError(f"Parent validation {key} does not identify this export")
     gate = metrics.get("gate", {})
     checks = gate.get("checks")
-    if (gate.get("passed") is not True or not isinstance(checks, dict)
-            or not checks or any(value is not True for value in checks.values())):
+    if not isinstance(checks, dict) or not checks:
+        raise ValueError("Parent structured validation gate did not pass")
+    if overridden_checks:
+        if (gate.get("passed") is not False or _failed_checks(checks) != set(overridden_checks)
+                or overridden_checks & NON_OVERRIDABLE_CHECKS
+                or metrics.get("complete_coverage") is not True):
+            raise ValueError("Gate override must name exactly the failed, overridable checks")
+    elif gate.get("passed") is not True or _failed_checks(checks):
         raise ValueError("Parent structured validation gate did not pass")
     if not ({"structured_answer_accuracy", "family_final_answer_accuracy", "final_answer"} & set(checks)):
         raise ValueError("Parent gate lacks a supported structured-answer correctness check")
@@ -149,20 +164,61 @@ def create_parent_validation_receipt(parent_dir: Path, report_path: Path, output
     return receipt
 
 
+def create_gate_override(parent_dir: Path, report_path: Path, output_path: Path, *,
+                         approved_by: str, approved_on: str, reason: str) -> dict:
+    """Record a user's decision to accept a complete validation that missed its gate."""
+    parent_dir, report_path, output_path = map(lambda p: Path(p).resolve(),
+                                             (parent_dir, report_path, output_path))
+    if output_path.is_relative_to(parent_dir):
+        raise ValueError("Keep validation receipts outside the immutable parent export")
+    if not all(isinstance(value, str) and value.strip() for value in (approved_by, approved_on, reason)):
+        raise ValueError("A gate override needs who approved it, when, and why")
+    export, digest = _read_export(parent_dir)
+    report = json.loads(report_path.read_text())
+    failed = frozenset(_failed_checks(report.get("metrics", report).get("gate", {}).get("checks") or {}))
+    if not failed:
+        raise ValueError("The validation gate passed; use a normal validation receipt")
+    metrics = _validation_metrics(report_path, export, digest, overridden_checks=failed)
+    receipt = {
+        "schema_version": GATE_OVERRIDE_SCHEMA,
+        "parent_export_sha256": digest,
+        "report_path": str(report_path), "report_sha256": file_sha256(report_path),
+        "stage": export["stage"], "method_id": export["method_id"],
+        "overridden_checks": sorted(failed),
+        "approval": {"approved_by": approved_by, "approved_on": approved_on, "reason": reason},
+        "gate": metrics["gate"],
+    }
+    with output_path.open("x") as stream:
+        json.dump(receipt, stream, indent=2)
+        stream.write("\n")
+    return receipt
+
+
 def _validate_gate(path: Path, export: dict, export_sha256: str) -> dict:
     path = Path(path).resolve()
     report = json.loads(path.read_text())
     source = path
-    if report.get("schema_version") == GATE_SCHEMA:
+    overridden = frozenset()
+    if report.get("schema_version") in {GATE_SCHEMA, GATE_OVERRIDE_SCHEMA}:
         source = Path(report["report_path"])
         if not source.is_absolute():
             source = path.parent / source
         if (report.get("parent_export_sha256") != export_sha256
                 or file_sha256(source) != report.get("report_sha256")):
             raise ValueError("Parent validation receipt or report changed")
-    metrics = _validation_metrics(source, export, export_sha256)
-    return {"path": str(path), "sha256": file_sha256(path),
-            "source_report_sha256": file_sha256(source), "gate": metrics["gate"]}
+        if report["schema_version"] == GATE_OVERRIDE_SCHEMA:
+            approval = report.get("approval") or {}
+            overridden = frozenset(report.get("overridden_checks") or ())
+            if not overridden or not all(isinstance(approval.get(key), str) and approval[key].strip()
+                                         for key in ("approved_by", "approved_on", "reason")):
+                raise ValueError("Gate override lacks its checks or approval")
+    metrics = _validation_metrics(source, export, export_sha256, overridden_checks=overridden)
+    result = {"path": str(path), "sha256": file_sha256(path),
+              "source_report_sha256": file_sha256(source), "gate": metrics["gate"]}
+    if overridden:
+        result["gate_override"] = {"overridden_checks": sorted(overridden),
+                                   "approval": report["approval"]}
+    return result
 
 
 def validate_parent_export(parent_dir: Path, matrix: dict, arm: dict, *,
@@ -315,8 +371,18 @@ def main() -> None:
     parser.add_argument("--parent-export", type=Path, required=True)
     parser.add_argument("--validation-report", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    override = parser.add_argument_group("user-approved override of a failed gate")
+    override.add_argument("--override-approved-by")
+    override.add_argument("--override-approved-on")
+    override.add_argument("--override-reason")
     args = parser.parse_args()
-    receipt = create_parent_validation_receipt(args.parent_export, args.validation_report, args.output)
+    if args.override_approved_by or args.override_approved_on or args.override_reason:
+        receipt = create_gate_override(
+            args.parent_export, args.validation_report, args.output,
+            approved_by=args.override_approved_by or "", approved_on=args.override_approved_on or "",
+            reason=args.override_reason or "")
+    else:
+        receipt = create_parent_validation_receipt(args.parent_export, args.validation_report, args.output)
     print(json.dumps(receipt, indent=2))
 
 

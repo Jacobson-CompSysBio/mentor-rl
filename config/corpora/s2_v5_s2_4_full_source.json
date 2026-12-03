@@ -1,0 +1,63 @@
+{
+  "schema_version": "mentor-rl-s2-family-candidate-config-v1",
+  "candidate_id": "s2_v5_s2_4_full_source",
+  "family": "S2.4",
+  "case_specs": {
+    "path": "runtime/world_model/s2_case_specs_v2.json",
+    "sha256": "78178a61298bf401495a2ac83c44fcd7abe7ff32b23620f4169e0a7426c94f3c"
+  },
+  "source_foundation": {
+    "path": "data/world_model_v4/source_foundations/s2_v5_full_brain/manifest.json",
+    "sha256": "77d687237b6c56347ce7d7cbc6a77bf187471422bd2348cb9b6baf95abefc3b2",
+    "bytes": 4152
+  },
+  "foundation_build_id": "0c37e30cc2688ec2efdbe18f747bae1c5c11732652c1af05e06f3cf0a76310d2",
+  "native_sources": {
+    "path": "runtime/world_model/s2_v1_sources.json",
+    "sha256": "a9f27a7ae5200a4c9490fdd2ce95ad22a486a6b1fe2bcee70f4d9b74cf59ec04",
+    "bytes": 3076
+  },
+  "stored_multiplex_id": "full_brain_stored_csr",
+  "ensembl_release": "116",
+  "registry_id": "ensembl_homo_sapiens_116_v3",
+  "split_policy": {
+    "buckets": {
+      "test": 1,
+      "train": 8,
+      "validation": 1
+    },
+    "seed": 20261028
+  },
+  "wire_contract_version": "mentor-rl-world-model-s2-neighbor-layers-catalog-v1",
+  "sampling": {
+    "seed": 20261124,
+    "maximum_complete_native_entries": 8,
+    "maximum_reciprocal_prefix": 8,
+    "bounded_top_k": [
+      1,
+      2,
+      4
+    ],
+    "rows_per_case": {
+      "train": 512,
+      "validation": 64
+    },
+    "frame_allocation": "anchor_layer_stratified",
+    "bounded_saved_scope": "absent_companion"
+  },
+  "legacy_validation": {
+    "path": "data/world_model_v4/diagnostics/s2_v5_s2_4_candidate/validation.jsonl",
+    "sha256": "07764bb60f4a284bd57c2c29f7d9899b313de49037e38bfb265fec58b56f6e63",
+    "bytes": 26095552
+  },
+  "protected_source_changes": {
+    "path": "data/world_model_v4/diagnostics/s2_v4_sources_s2_4/changes.jsonl",
+    "sha256": "2fc7e37ef5c502d0eaf692296c0237fb45734eafb82d6e449945c79fb98ed091"
+  },
+  "replay_train": {
+    "path": "data/world_model_v4/diagnostics/s2_v5_s2_4_candidate/train.jsonl",
+    "sha256": "ed85f11e6ccd7d3b2c244f25fdac8f7a052004e78bebaeae529e03c5315cddae",
+    "bytes": 206028660
+  },
+  "output": "data/world_model_v4/diagnostics/s2_v5_s2_4_full_source_serialized"
+}
