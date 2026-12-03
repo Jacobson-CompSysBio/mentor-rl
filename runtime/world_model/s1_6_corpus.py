@@ -25,9 +25,13 @@ from .contract import (
     system_prompt_sha256,
     tool_definitions,
 )
-from .s1_overlay import apply_s1_overlay, overlay_pin
+from .s1_overlay import apply_s1_overlay, overlay_pin, validation_train_style
 from .s1_prompt_banks import prompt_bank_manifest, wrapper_prompts
-from .source_index import check_source_index
+from .source_index import (
+    SOURCE_INDEX_V2_SCHEMA_VERSION,
+    check_source_index,
+    multiplex_gene_ids,
+)
 from .sources import file_sha256
 
 
@@ -157,6 +161,9 @@ class LayerFact:
     region_path: tuple[str, ...] | None
     cell_type_path: tuple[str, ...] | None
     context_key: str
+    # The unit held out together: the region context for a v1 index, and the
+    # network itself (one layer) for a context-lattice index.
+    split_unit: str
 
     @property
     def layer_ref(self) -> dict[str, Any]:
@@ -209,10 +216,16 @@ class Scenario:
     # Reasoning changes do not change the selected case or its row ID.
     train_reasoning: bool = False
     train_targeted_v9: bool = False
+    # Validation rows can use the training reasoning style (AGENTS.md); questions stay the same.
+    train_style_reasoning: bool = False
 
     @property
     def semantic_bucket(self) -> str:
         return SEMANTIC_BUCKET_BY_FORM[self.form]
+
+    @property
+    def reviewed_reasoning(self) -> bool:
+        return self.split == "train" or self.train_style_reasoning
 
     @property
     def source_trace(self) -> str:
@@ -223,7 +236,7 @@ class Scenario:
         if isinstance(self.fact, ModuleFact):
             return (self.fact.split_unit,)
         return tuple(
-            sorted({self.fact.context_key, *(item.context_key for item in self.companions)})
+            sorted({self.fact.split_unit, *(item.split_unit for item in self.companions)})
         )
 
     @property
@@ -398,6 +411,7 @@ def parse_layer_tag(
         region_path=region_path,
         cell_type_path=cell_type_path,
         context_key=context_key,
+        split_unit=context_key,
     )
 
 
@@ -477,21 +491,68 @@ def _context_assignments(
     return assignments
 
 
+def _network_assignments(
+    facts: Sequence[LayerFact],
+    layer_splits: Mapping[str, str],
+    *,
+    seed: int,
+) -> dict[str, str]:
+    """Assign each layer to the frozen network split of the context lattice.
+
+    The lattice keeps every HumanNet layer in training multiplexes, so S1.6
+    withholds one HumanNet tag from each held-out split only as a parse
+    target, as v10 did. The one TF tag stays in training.
+    """
+
+    if set(layer_splits) != {fact.layer_id for fact in facts}:
+        raise CorpusBuildError("the layer tags differ from the frozen network split")
+    humannet = _seeded_order(
+        [fact.split_unit for fact in facts if fact.source == "HumanNetV3"],
+        seed=seed,
+        label="humannet_context",
+    )
+    if len(humannet) < 6:
+        raise CorpusBuildError("the native tags cannot support held-out HumanNet forms")
+    assignments = {
+        fact.split_unit: layer_splits[fact.layer_id]
+        for fact in facts
+        if fact.source != "HumanNetV3"
+    }
+    for index, unit in enumerate(humannet):
+        assignments[unit] = {0: "validation", 1: "test"}.get(index, "train")
+    if assignments.get("tf:brain") != "train":
+        raise CorpusBuildError("the singleton TF context must stay in training")
+    return assignments
+
+
 def _module_facts(
-    payload: Mapping[str, Any], *, seed: int
+    payload: Mapping[str, Any], *, seed: int, contract: Mapping[str, Any]
 ) -> dict[str, list[ModuleFact]]:
-    """Build split-disjoint module IDs from pinned source records."""
+    """Build split-disjoint module IDs from pinned source records.
+
+    A lattice index names modules by the contract's multiplex and dendrogram
+    IDs, and a held-out RWR-LOE seed must be in its own split's multiplex.
+    """
 
     by_split: dict[str, list[ModuleFact]] = {split: [] for split in SPLITS}
+    lattice = payload["schema_version"] == SOURCE_INDEX_V2_SCHEMA_VERSION
+    if lattice:
+        coordinates = contract["coordinate_system"]
+        multiplex_id = coordinates["multiplex_id"]
+        dendrogram_id = coordinates["mentor_ev"]["dendrogram_id"]
+        split_genes = {split: set(multiplex_gene_ids(payload, split)) for split in SPLITS}
+        seed_genes = multiplex_gene_ids(payload, "test")
+    else:
+        multiplex_id = "full_brain_multiplex_v1"
+        dendrogram_id = "full_brain_all_genes_v1"
+        seed_genes = payload["multiplex_gene_ids"]
     namespaces: dict[str, list[str]] = {
         "rwr_loe": [
-            "rwr_loe:full_brain_multiplex_v1:"
-            f"seed_{gene_id}:geometric_elbow_v1"
-            for gene_id in payload["multiplex_gene_ids"]
+            f"rwr_loe:{multiplex_id}:seed_{gene_id}:geometric_elbow_v1"
+            for gene_id in seed_genes
         ],
         "mentor_ev": [
-            "mentor_ev:full_brain_all_genes_v1:"
-            f"clade_{int(row[0]):06d}"
+            f"mentor_ev:{dendrogram_id}:clade_{int(row[0]):06d}"
             for row in payload["mentor_clades"]
         ],
     }
@@ -502,6 +563,10 @@ def _module_facts(
         for index, module_id in enumerate(ordered):
             residue = index % 10
             split = "validation" if residue == 0 else "test" if residue == 1 else "train"
+            if lattice and namespace == "rwr_loe":
+                gene_id = module_id.rsplit(":seed_", 1)[1].split(":", 1)[0]
+                if gene_id not in split_genes[split]:
+                    continue
             by_split[split].append(
                 ModuleFact(
                     fact_id=_fact_id("module", module_id),
@@ -522,19 +587,29 @@ def build_fact_pools(
 ) -> FactPools:
     """Build the exact split-safe layer and module source pools."""
 
-    layer_ids = payload.get("layer_ids")
-    if not isinstance(layer_ids, list) or len(layer_ids) != 353:
-        raise CorpusBuildError("the pinned native layer count changed")
-    if len(layer_ids) != len(set(layer_ids)):
-        raise CorpusBuildError("the pinned native layer tags are not unique")
-    facts = [parse_layer_tag(str(layer_id), contract) for layer_id in layer_ids]
-    assignments = _context_assignments(facts, settings=settings, seed=seed)
+    if payload["schema_version"] == SOURCE_INDEX_V2_SCHEMA_VERSION:
+        layer_splits = payload["layer_splits"]
+        facts = []
+        for layer_id in sorted(layer_splits):
+            fact = parse_layer_tag(layer_id, contract)
+            if fact.layer_family in {"bulk_pen", "scpen"}:
+                fact = replace(fact, split_unit=f"layer:{layer_id}")
+            facts.append(fact)
+        assignments = _network_assignments(facts, layer_splits, seed=seed)
+    else:
+        layer_ids = payload.get("layer_ids")
+        if not isinstance(layer_ids, list) or len(layer_ids) != 353:
+            raise CorpusBuildError("the pinned native layer count changed")
+        if len(layer_ids) != len(set(layer_ids)):
+            raise CorpusBuildError("the pinned native layer tags are not unique")
+        facts = [parse_layer_tag(str(layer_id), contract) for layer_id in layer_ids]
+        assignments = _context_assignments(facts, settings=settings, seed=seed)
     pool_names = ("all", "bulk_pen", "scpen", "humannet", "tf_target", "modules")
     pools: FactPools = {
         split: {name: [] for name in pool_names} for split in SPLITS
     }
     for fact in facts:
-        split = assignments[fact.context_key]
+        split = assignments[fact.split_unit]
         pools[split]["all"].append(fact)
         if fact.layer_family == "bulk_pen":
             pools[split]["bulk_pen"].append(fact)
@@ -544,7 +619,7 @@ def build_fact_pools(
             pools[split]["humannet"].append(fact)
         elif fact.layer_family == "tf_target":
             pools[split]["tf_target"].append(fact)
-    modules = _module_facts(payload, seed=seed)
+    modules = _module_facts(payload, seed=seed, contract=contract)
     for split in SPLITS:
         pools[split]["modules"].extend(modules[split])
         for name in pool_names:
@@ -961,6 +1036,7 @@ def _scenario_for_form(
     frame_occurrence: int,
     diverse_lists: bool = False,
     decorrelate: bool = False,
+    cycle_tags_first: bool = False,
 ) -> Scenario:
     all_facts = tuple(pools["all"])
     # Target and request choices follow the inline four-wrapper cycle, so a
@@ -992,7 +1068,10 @@ def _scenario_for_form(
         facts = tuple(pools["scpen"])
         if not facts or field_label is None:
             raise CorpusBuildError(f"{split} form 2 lacks its source data")
-        fact = facts[(occurrence // len(ONE_FIELD_NAMES)) % len(facts)]
+        # v10 asks every field of one tag before moving on, which leaves
+        # tags unused when a split has more tags than rounds of six.
+        rounds = 1 if cycle_tags_first else len(ONE_FIELD_NAMES)
+        fact = facts[(occurrence // rounds) % len(facts)]
         return Scenario(
             split=split,
             form=form,
@@ -1206,6 +1285,7 @@ def select_scenarios(
         framing_shares = {"direct": Fraction(1, 2), "step": Fraction(1, 2)}
     if settings is None:
         settings = load_contract()["curriculum"]["families"]["S1.6"]
+    validation_train_style_on = validation_train_style(settings)
     selected: dict[str, list[Scenario]] = {}
     for split in SPLITS:
         counts = counts_by_split[split]
@@ -1272,17 +1352,23 @@ def select_scenarios(
                         and bool(settings.get("train_diverse_lists"))
                     ),
                     decorrelate=(split == "train" and bool(settings.get("train_decorrelate"))),
+                    cycle_tags_first=bool(settings.get("one_field_cycle_tags_first")),
                     frame_occurrence=(
                         template_seen[framing] - 1
                         if form != 6 else occurrence
                     ),
                 )
+                reasoning_split = split == "train" or (
+                    split == "validation" and validation_train_style_on
+                )
+                if reasoning_split and split != "train":
+                    scenario = replace(scenario, train_style_reasoning=True)
                 if (
-                    split == "train" and form != 5
+                    reasoning_split and form != 5
                     and settings.get("train_layer_reasoning")
                 ):
                     scenario = replace(scenario, train_reasoning=True)
-                if split == "train" and form in {1, 2, 3, 4, 6} and settings.get("train_targeted_v9"):
+                if reasoning_split and form in {1, 2, 3, 4, 6} and settings.get("train_targeted_v9"):
                     scenario = replace(scenario, train_targeted_v9=True)
                 scenarios.append(scenario)
         if split == "train" and settings.get("train_decorrelate"):
@@ -1481,10 +1567,10 @@ def _thinking(
 ) -> str:
     """Explain the parse and decision, applying reviewed templates only in training."""
 
-    if scenario.split == "train" and scenario.train_targeted_v9:
+    if scenario.reviewed_reasoning and scenario.train_targeted_v9:
         return _targeted_v9_thinking(scenario)
 
-    if scenario.split == "train" and final_reasoning and scenario.form in final_reasoning:
+    if scenario.reviewed_reasoning and final_reasoning and scenario.form in final_reasoning:
         if scenario.form == 4:
             bindings = {
                 "requested_field": scenario.requested_field,
@@ -1498,7 +1584,7 @@ def _thinking(
             raise CorpusBuildError("S1.6 final reasoning supports only forms 4 and 6")
         return final_reasoning[scenario.form][scenario.framing].format(**bindings)
 
-    if scenario.split == "train" and scenario.form == 1 and bulk_pen_reasoning:
+    if scenario.reviewed_reasoning and scenario.form == 1 and bulk_pen_reasoning:
         fact = scenario.fact
         if not isinstance(fact, LayerFact) or fact.layer_family != "bulk_pen":
             raise CorpusBuildError("S1.6.1 reasoning requires a bulkPEN layer")
@@ -1507,7 +1593,7 @@ def _thinking(
             organ=fact.organ,
             region_path=json.dumps(list(fact.region_path), ensure_ascii=False),
         )
-    if scenario.split == "train" and scenario.form == 2 and scpen_reasoning:
+    if scenario.reviewed_reasoning and scenario.form == 2 and scpen_reasoning:
         fact = scenario.fact
         if not isinstance(fact, LayerFact) or fact.layer_family != "scpen":
             raise CorpusBuildError("S1.6.2 reasoning requires an scPEN layer")
@@ -1522,7 +1608,7 @@ def _thinking(
             requested_field=scenario.requested_field,
             requested_value=json.dumps(result[scenario.requested_field], ensure_ascii=False),
         )
-    if scenario.split == "train" and scenario.form == 3 and humannet_reasoning:
+    if scenario.reviewed_reasoning and scenario.form == 3 and humannet_reasoning:
         fact = scenario.fact
         if not isinstance(fact, LayerFact) or fact.source != "HumanNetV3":
             raise CorpusBuildError("S1.6.3 reasoning requires a HumanNet layer")
@@ -2168,7 +2254,7 @@ def _context_strata(
 ) -> tuple[dict[str, int], set[str]]:
     families: dict[str, set[str]] = defaultdict(set)
     for fact in facts:
-        families[fact.context_key].add(
+        families[fact.split_unit].add(
             "humannet" if fact.source == "HumanNetV3" else fact.layer_family
         )
     counts: Counter[str] = Counter()
@@ -2740,7 +2826,9 @@ def _write_json(path: Path, value: Mapping[str, Any]) -> None:
     )
 
 
-def _validate_corpus(path: Path) -> None:
+def _validate_corpus(path: Path, overlay: Mapping[str, str] | None = None) -> None:
+    """Run the semantic validator, against the overlaid contract if any."""
+
     validator = (
         REPOSITORY_ROOT
         / "agents"
@@ -2748,8 +2836,9 @@ def _validate_corpus(path: Path) -> None:
         / "s1_kit"
         / "validate.py"
     )
+    overlay_args = ["--overlay", str(REPOSITORY_ROOT / overlay["path"])] if overlay is not None else []
     result = subprocess.run(
-        [sys.executable, str(validator), str(path)],
+        [sys.executable, str(validator), *overlay_args, str(path)],
         cwd=REPOSITORY_ROOT,
         capture_output=True,
         text=True,
@@ -2868,7 +2957,7 @@ def build_corpus(
         for split, path in paths.items():
             _write_jsonl(path, rows_by_split[split])
             if validate:
-                _validate_corpus(path)
+                _validate_corpus(path, overlay)
 
         form_manifest = {
             split: {
@@ -2914,7 +3003,11 @@ def build_corpus(
                     "sha256": file_sha256(source_index_path),
                     "content_sha256": contract["source_index"]["content_sha256"],
                 },
-                "multiplex_flist": dict(payload["sources"]["multiplex_flist"]),
+                **{
+                    name: dict(payload["sources"][name])
+                    for name in ("multiplex_flist", "multiplex_store", "context_lattice")
+                    if name in payload["sources"]
+                },
                 "contract": {
                     "path": (
                         str(resolved_contract_path.relative_to(REPOSITORY_ROOT))
@@ -2929,7 +3022,11 @@ def build_corpus(
                     ),
                     "sha256": file_sha256(Path(__file__).resolve()),
                 },
-                "native_layer_policy": "parse_only_the_353_pinned_flist_tags",
+                "native_layer_policy": (
+                    "parse_every_store_layer_tag_split_by_lattice_network"
+                    if payload["schema_version"] == SOURCE_INDEX_V2_SCHEMA_VERSION
+                    else "parse_only_the_353_pinned_flist_tags"
+                ),
                 "records": payload["sources"],
             },
             "source_pool_coverage": {
@@ -2974,6 +3071,8 @@ def build_corpus(
             manifest["s1_overlay"] = dict(overlay)
         if prompt_banks is not None:
             manifest["prompt_bank"] = prompt_bank_manifest(prompt_banks)
+        if validation_train_style(settings):
+            manifest["validation_reasoning"] = "train_style"
         if "train_bulk_pen_reasoning" in settings:
             manifest["train_bulk_pen_reasoning"] = dict(settings["train_bulk_pen_reasoning"])
         if "train_scpen_reasoning" in settings:

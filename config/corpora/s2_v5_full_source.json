@@ -1,0 +1,38 @@
+{
+  "schema_version": "mentor-rl-source-foundation-config-v1",
+  "foundation_id": "s2_v5_full_brain_ensembl_116",
+  "sources": {
+    "graph_manifest": {
+      "path": "data/runtime/full_brain_multiplex_store/manifest.json",
+      "sha256": "4cefc72ceded4f621d59a97e7065ce35b77464fc5608c8851ece7bca67a8573a"
+    },
+    "registry_gtf": {
+      "path": "data/world_model_v2/sources/Homo_sapiens.GRCh38.116.gtf.gz",
+      "sha256": "ed992f0eac7197d9627bda618f8f831ba355c95bd5d0796af785387d462828b6"
+    },
+    "hgnc": {
+      "path": "data/world_model_v2/sources/hgnc_complete_set_2026-07-28.txt",
+      "sha256": "84ddffcbdb7761b065c8c45e4fc7f626c3bf055b3ab054dbf039ac738a935170"
+    },
+    "alias_cache": {
+      "path": "data/runtime/alias_registry/mygene_query_cache.json",
+      "sha256": "44f2fbcea56595caea5f59651532cfea50ce033296ce441e3b539a9f5859740c"
+    },
+    "comparison_flist": {
+      "path": "/lustre/orion/syb111/proj-shared/Data/H_sap/mentor-ev_multiplexes/brain_multiplexes/full_brain/full_brain_flist.tsv",
+      "sha256": "3961803b67991fb5247ded6f28bfd8bf0f6a9cd33895649438cf631139bec25a"
+    }
+  },
+  "expected": {"registry_genes": 78941, "layers": 358},
+  "quarantine_gene_ids": ["source", "target"],
+  "split_policy": {"seed": 20261028, "buckets": {"train": 8, "validation": 1, "test": 1}},
+  "sampling": {
+    "seed": 20261124,
+    "degree_upper_bounds": [0, 1, 4, 16, 64, 256, 1024],
+    "draws": {
+      "train": {"per_layer_stratum": 16, "per_registry_stratum": 32},
+      "validation": {"per_layer_stratum": 8, "per_registry_stratum": 16}
+    }
+  },
+  "output": "data/world_model_v4/source_foundations/s2_v5_full_brain"
+}

@@ -38,6 +38,7 @@ from .s1_overlay import (
     apply_s1_overlay,
     apply_train_form_counts,
     overlay_pin,
+    validation_train_style,
 )
 from .s1_prompt_banks import (
     bank_reasoning,
@@ -174,6 +175,12 @@ class Scenario:
     input_value: str
     distractor: GeneFact | None = None
     paired_success_id: str | None = None
+    # Validation rows can use the training reasoning style (AGENTS.md); not part of scenario_id.
+    train_style_reasoning: bool = False
+
+    @property
+    def reviewed_reasoning(self) -> bool:
+        return self.split == "train" or self.train_style_reasoning
 
     @property
     def source_trace(self) -> str:
@@ -1090,7 +1097,7 @@ def _resolved_answer(
             )
         )
         bank_thinking = (no_symbol_reasoning or {}).get(scenario.framing)
-        if scenario.split == "train" and bank_thinking:
+        if scenario.reviewed_reasoning and bank_thinking:
             thinking = bank_thinking.format(gene_id=gene_id)
         summary = (
             f"<GENE:{gene_id}> is a human gene in Ensembl release {release} "
@@ -1416,7 +1423,7 @@ def build_row(
                     "will not map it to another gene from memory, so I must "
                     "defer."
                 )
-            if scenario.split == "train" and final_reasoning:
+            if scenario.reviewed_reasoning and final_reasoning:
                 final_thinking = final_reasoning.format(gene_id=value)
             final_answer = _answer(
                 status="not_found",
@@ -1440,7 +1447,7 @@ def build_row(
                 "The tool reports that the input is not a well-formed human "
                 "gene ID. I will not guess a missing digit, so I must defer."
             )
-            if scenario.split == "train" and final_reasoning:
+            if scenario.reviewed_reasoning and final_reasoning:
                 final_thinking = final_reasoning.format(input=value)
             final_answer = _answer(
                 status="invalid_input",
@@ -1463,19 +1470,19 @@ def build_row(
                 release=release,
                 no_symbol_reasoning=no_symbol_reasoning,
             )
-            if scenario.split == "train" and scenario.form == 1 and final_reasoning:
+            if scenario.reviewed_reasoning and scenario.form == 1 and final_reasoning:
                 final_thinking = final_reasoning.format(
                     gene_id=output["gene_id"], symbol=output["gene_symbol"],
                 )
-            elif scenario.split == "train" and scenario.form == 3 and version_suffix_reasoning:
+            elif scenario.reviewed_reasoning and scenario.form == 3 and version_suffix_reasoning:
                 final_thinking = version_suffix_reasoning[scenario.framing].format(
                     gene_id=output["gene_id"], symbol=output["gene_symbol"],
                 )
-            elif scenario.split == "train" and scenario.form == 8 and near_miss_reasoning:
+            elif scenario.reviewed_reasoning and scenario.form == 8 and near_miss_reasoning:
                 final_thinking = near_miss_reasoning[scenario.framing].format(
                     gene_id=output["gene_id"], symbol=output["gene_symbol"],
                 )
-            elif scenario.split == "train" and scenario.form == 9 and symbol_input_reasoning:
+            elif scenario.reviewed_reasoning and scenario.form == 9 and symbol_input_reasoning:
                 final_thinking = symbol_input_reasoning[scenario.framing].format(
                     gene_id=output["gene_id"], symbol=output["gene_symbol"],
                 )
@@ -1882,7 +1889,7 @@ def filter_row_thinking(
         lowered = thinking.casefold()
         schema_text = lowered
         if (
-            scenario.split == "train" and scenario.form == 6 and final_reasoning
+            scenario.reviewed_reasoning and scenario.form == 6 and final_reasoning
             and message is row["messages"][-1]
             and thinking == final_reasoning.format(input=scenario.input_value)
         ):
@@ -2187,6 +2194,12 @@ def audit_rows(
             calls = _tool_calls(row)
             arguments = _tool_arguments(row)
             retry_case = (train_retry_cases or {}).get(row_id) if split == "train" else None
+            if (
+                split != "train" and scenario.train_style_reasoning
+                and scenario.form == 11 and train_retry_cases
+            ):
+                # Training-style validation failures use the no-retry thought.
+                retry_case = "no_retry"
             wanted_calls = expected_calls[scenario.form]
             wanted_status = expected_status[scenario.form]
             if retry_case is not None:
@@ -2582,6 +2595,11 @@ def build_corpus(
         balanced_splits=balanced_splits,
         train_decorrelate=train_decorrelate,
     )
+    if validation_train_style(settings):
+        scenarios_by_split["validation"] = [
+            replace(item, train_style_reasoning=True)
+            for item in scenarios_by_split["validation"]
+        ]
 
     # The splits share one evidence-ID sequence, train first. Revised train
     # counts would shift every held-out ID, so replay the shared-allocation
@@ -2655,6 +2673,19 @@ def build_corpus(
                 evidence_calls.extend(added_evidence)
             revised.append(row)
         rows_by_split["train"] = revised
+        if validation_train_style(settings):
+            # Validation failures make no retry, so they take the reviewed
+            # no-retry thought. Their tool outputs and answers stay unchanged.
+            for index, row in enumerate(rows_by_split["validation"]):
+                if row["metadata"]["form"] != 11:
+                    continue
+                rendered, added_evidence = render_retry_case(
+                    row, case="no_retry", runtime=runtime, policy=retry_policy,
+                )
+                if added_evidence:
+                    raise CorpusBuildError("a no-retry render produced evidence")
+                rendered["messages"][-1]["content"] = row["messages"][-1]["content"]
+                rows_by_split["validation"][index] = rendered
 
     evidence_ids = [item[0] for item in evidence_calls]
     if len(evidence_ids) != len(set(evidence_ids)):
@@ -2802,6 +2833,8 @@ def build_corpus(
         }
         if decorrelation_audit is not None:
             manifest["train_decorrelation"] = decorrelation_audit
+        if validation_train_style(settings):
+            manifest["validation_reasoning"] = "train_style"
         if prompt_banks is not None:
             manifest["prompt_bank"] = prompt_bank_manifest(prompt_banks)
         if train_form_pins:

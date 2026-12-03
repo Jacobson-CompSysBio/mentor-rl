@@ -378,7 +378,8 @@ def enabled_s1_families(
         book_mode = settings.get("book_mode")
         if isinstance(family, str) and isinstance(book_mode, str):
             result[family] = (str(section), book_mode)
-    if set(result) != set(S1_FAMILIES):
+    # S1 v11 enables S1.5 context-ID parsing; earlier contracts leave it disabled.
+    if set(result) not in (set(S1_FAMILIES), set(S1_FAMILIES) | {"context_id_parsing"}):
         raise S1EvaluationError("the enabled S1 family contract changed")
     return result
 

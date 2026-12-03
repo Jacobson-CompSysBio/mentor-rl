@@ -81,14 +81,33 @@ class WorldModelToolRuntime:
         payload: Mapping[str, Any],
         contract: Mapping[str, Any],
         evidence_id_factory: EvidenceIdFactory,
+        split: str | None = None,
     ) -> None:
         coordinate = payload["coordinate_system"]
         self.ensembl_release = str(coordinate["ensembl_release"])
         self.identifier_registry_id = str(coordinate["identifier_registry_id"])
-        self.multiplex_id = str(coordinate["multiplex_id"])
-        self.graph_version = str(
-            contract["coordinate_system"]["source_flist_sha256"]
-        )
+        # A v2 (context lattice) index holds one view of the multiplex per split;
+        # membership is answered from the view of the split being built.
+        # Without a split it serves only the registry lookups.
+        if "multiplex" in payload:
+            if split is None:
+                view = {"multiplex_id": coordinate["multiplex_id"], "graph_version": None, "gene_ids": None}
+            elif split in payload["multiplex"]:
+                view = payload["multiplex"][split]
+            else:
+                raise ToolCallError(f"the context-lattice index has no {split!r} view")
+            self.multiplex_id = str(view["multiplex_id"])
+            self.graph_version = None if view["graph_version"] is None else str(view["graph_version"])
+            multiplex_gene_ids = view["gene_ids"]
+        else:
+            if split is not None:
+                raise ToolCallError("a single-multiplex index has no split views")
+            self.multiplex_id = str(coordinate["multiplex_id"])
+            self.graph_version = str(
+                contract["coordinate_system"]["source_flist_sha256"]
+            )
+            multiplex_gene_ids = payload["multiplex_gene_ids"]
+        self.split = split
         self.source_index_sha256 = content_sha256(payload)
         self._contract = contract
         self._evidence_id_factory = evidence_id_factory
@@ -106,7 +125,7 @@ class WorldModelToolRuntime:
         self._gene_ids_by_symbol = {
             key: tuple(sorted(gene_ids)) for key, gene_ids in symbols.items()
         }
-        self._multiplex_gene_ids = frozenset(payload["multiplex_gene_ids"])
+        self._multiplex_gene_ids = None if multiplex_gene_ids is None else frozenset(multiplex_gene_ids)
         self._sources = {
             str(name): dict(source)
             for name, source in payload["sources"].items()
@@ -120,14 +139,20 @@ class WorldModelToolRuntime:
         *,
         contract: Mapping[str, Any],
         evidence_id_factory: EvidenceIdFactory | None = None,
+        split: str | None = None,
     ) -> "WorldModelToolRuntime":
-        """Load one verified index once for repeated calls."""
+        """Load one verified index once for repeated calls.
+
+        A context-lattice (v2) index needs `split`, the split whose rows the
+        runtime serves.
+        """
 
         payload = check_source_index(path, contract)
         return cls(
             payload=payload,
             contract=contract,
             evidence_id_factory=evidence_id_factory or _random_evidence_id,
+            split=split,
         )
 
     def execute(
@@ -341,6 +366,8 @@ class WorldModelToolRuntime:
         gene_ids: list[str],
         provenance: dict[str, Any],
     ) -> dict[str, Any]:
+        if self._multiplex_gene_ids is None:
+            raise ToolCallError("membership needs a runtime built for one split of the context lattice")
         if multiplex_id != self.multiplex_id:
             return {
                 "status": "not_found",

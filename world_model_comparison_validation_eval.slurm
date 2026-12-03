@@ -54,18 +54,37 @@ case "${stage}:${evaluated_stage}:${split}" in
   s[012]:s[012]:validation|s[012]:s[012]:test) ;;
   *) echo "Expected supported STAGE, EVALUATED_STAGE, and SPLIT" >&2; exit 2 ;;
 esac
+export RUN_CONFIG="${RUN_CONFIG:-config/world_model_${stage}_model_comparison.json}"
+if [[ -n "${MATRIX_SHA256:-}" ]]; then
+  [[ "$(sha256sum "${RUN_CONFIG}" | awk '{print $1}')" == "${MATRIX_SHA256}" ]] || { echo "The queued evaluation matrix changed" >&2; exit 2; }
+fi
 # Resolve only metadata here. Each inference replica subsequently verifies the
 # complete export inventory and hashes before constructing its model.
 EXPORT_DIR="$("${COMPARISON_PYTHON}" - "${TRAINING_DIR:-}" "${EXPORT_DIR:-}" \
   "${stage}" "${METHOD_ID:?}" "${split}" "${VALIDATION_REPORT:-}" <<'PY'
 import json
+import os
 from pathlib import Path
 import sys
-from scripts.world_model_comparison_pipeline import completed_training_export
+from scripts.world_model_comparison_pipeline import completed_training_export, verify_plan, stage_config, stage_method
 from scripts.world_model_comparison_handoff import _validate_gate
 from scripts.world_model_s0_comparison import file_sha256
 
 training, explicit, stage, method, split, report = sys.argv[1:]
+plan_path, plan_sha = os.environ.get('COMPARISON_PLAN'), os.environ.get('COMPARISON_PLAN_SHA256')
+if plan_path or plan_sha:
+    if not plan_path or not plan_sha:
+        raise ValueError('Evaluation source plan requires both path and SHA256')
+    plan = verify_plan(Path(plan_path), plan_sha)
+    arm = os.environ.get('COMPARISON_ARM')
+    matrix = stage_config(plan, stage)
+    if (arm not in plan['arms'] or stage_method(arm, stage) != method
+            or os.environ.get('COMPARISON_STAGE') != stage
+            or os.environ.get('COMPARISON_SPLIT') != split
+            or os.environ.get('COMPARISON_EVALUATED_STAGE') != os.environ.get('EVALUATED_STAGE', stage)
+            or Path(os.environ['RUN_CONFIG']).resolve() != matrix.resolve()
+            or os.environ.get('MATRIX_SHA256') != file_sha256(matrix)):
+        raise ValueError('Evaluation allocation differs from its pinned source plan')
 if training:
     export = completed_training_export(training, stage, method)
     if explicit and Path(explicit).resolve() != export:
@@ -101,10 +120,12 @@ for replica in "${selected[@]}"; do
   [[ "${replica}" =~ ^[0-9]+$ ]] && (( replica < replicas )) || { echo "Replica ${replica} is outside 0..$(( replicas - 1 ))" >&2; exit 2; }
 done
 (( ${#selected[@]} * per_replica <= ${#nodes[@]} )) || { echo "Too few nodes for ${#selected[@]} replicas" >&2; exit 2; }
-arguments=(--config "config/world_model_${stage}_model_comparison.json" --method-id "${METHOD_ID:?}"
+arguments=(--config "${RUN_CONFIG}" --method-id "${METHOD_ID:?}"
            --export-dir "${EXPORT_DIR}" --evaluated-stage "${evaluated_stage}" --split "${split}"
            --output-dir "${OUTPUT_DIR:?}" --replicas "${replicas}")
 [[ "${split}" != test ]] || arguments+=(--validation-report "${VALIDATION_REPORT}")
+# SAMPLE_ROWS/SAMPLE_SEED score a stratified sample of a sealed test panel.
+[[ -z "${SAMPLE_ROWS:-}" ]] || arguments+=(--sample-rows "${SAMPLE_ROWS}" --sample-seed "${SAMPLE_SEED:-0}")
 mkdir -p "${OUTPUT_DIR}"
 
 # One concurrent step per replica. Each step rendezvouses on its own first
@@ -137,9 +158,17 @@ cat "${OUTPUT_DIR}/merge_status.json"
 # final_eval/<stage>_<split>/. W&B being unreachable does not fail the
 # evaluation, so jobs queued afterok on it still start; rerun the publisher by
 # hand then. PUBLISH_FINAL_EVAL=0 skips it (tiny or diagnostic runs).
+# Compute nodes reach W&B only through the OLCF proxy; without it the client
+# retries a ConnectTimeout until the walltime, so the publish is also bounded.
 if [[ "${PUBLISH_FINAL_EVAL:-1}" == 1 && -f "${OUTPUT_DIR}/metrics.json" ]] \
    && grep -q '"complete": true' "${OUTPUT_DIR}/merge_status.json"; then
-  env -u WANDB_MODE "${COMPARISON_PYTHON}" scripts/publish_comparison_final_eval.py \
+  export http_proxy="${http_proxy:-${HTTP_PROXY:-http://proxy.ccs.ornl.gov:3128}}"
+  export https_proxy="${https_proxy:-${HTTPS_PROXY:-${http_proxy}}}"
+  export HTTP_PROXY="${http_proxy}" HTTPS_PROXY="${https_proxy}"
+  export no_proxy="${no_proxy:-${NO_PROXY:-localhost,127.0.0.1,::1}}"
+  export NO_PROXY="${no_proxy}"
+  timeout --kill-after=60 "${FINAL_EVAL_PUBLISH_TIMEOUT:-900}" \
+    env -u WANDB_MODE "${COMPARISON_PYTHON}" scripts/publish_comparison_final_eval.py \
     --metrics "${OUTPUT_DIR}/metrics.json" --export-dir "${EXPORT_DIR}" \
     || echo "W&B final-eval publish failed; rerun scripts/publish_comparison_final_eval.py" >&2
 fi

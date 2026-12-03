@@ -55,6 +55,7 @@ STAGE_ORDER = (
     "s1_2",
     "s1_3",
     "s1_4",
+    "s1_5",
     "s1_6",
     "s1_7",
     "s1_8",
@@ -289,6 +290,14 @@ def _component_schema(section: str, kind: str) -> str:
     return f"mentor-rl-world-model-{suffix}-{kind}-v1"
 
 
+def stage_order(contract: Mapping[str, Any]) -> tuple[str, ...]:
+    """Return the enabled stages; S1.5 joins once an overlay enables it."""
+
+    if _validate_disabled_stage(contract) is None:
+        return STAGE_ORDER
+    return tuple(stage for stage in STAGE_ORDER if stage != "s1_5")
+
+
 def _load_components(
     *,
     component_root: Path,
@@ -304,7 +313,7 @@ def _load_components(
 
     families = contract["curriculum"]["families"]
     components: list[Component] = []
-    for directory in STAGE_ORDER:
+    for directory in stage_order(contract):
         section = STAGE_SECTION[directory]
         settings = families.get(section)
         if not isinstance(settings, Mapping):
@@ -384,10 +393,12 @@ def _load_components(
     return components
 
 
-def _validate_disabled_stage(contract: Mapping[str, Any]) -> dict[str, Any]:
-    """Pin the intentional S1.5 context-ontology gap."""
+def _validate_disabled_stage(contract: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Pin the S1.5 context-ontology gap, or return None once S1.5 is enabled."""
 
     settings = contract["curriculum"]["families"].get("S1.5")
+    if isinstance(settings, Mapping) and settings.get("enabled") is True:
+        return None
     expected = {
         "enabled": False,
         "question_family": "context_id_resolution",
@@ -823,6 +834,16 @@ def build(
     train_normalization = (
         overlay.get("train_normalization") if overlay is not None else None
     )
+    # Over-length training rows named by the overlay (v11+) are validated and
+    # then left out of train.jsonl; any other split naming one is an error.
+    length_gate = (
+        overlay.get("train_length_gate") if overlay is not None else None
+    )
+    excluded_train_rows = {
+        row["row_id"]: row
+        for row in (length_gate or {}).get("excluded_train_rows", [])
+    }
+    excluded_found: set[str] = set()
     component_root = (
         component_root or repo_root / "data/world_model_v3/corpora/s1"
     ).resolve()
@@ -895,6 +916,7 @@ def build(
                             component.manifest_path.parent / f"{split}.jsonl"
                         )
                         component_count = 0
+                        component_excluded = 0
                         with source_path.open("rb") as source:
                             for line_number, raw_line in enumerate(source, start=1):
                                 if not raw_line.strip():
@@ -921,6 +943,23 @@ def build(
                                         f"duplicate aggregate row ID {row_id}"
                                     )
                                 row_ids.add(row_id)
+                                if row_id in excluded_train_rows:
+                                    if split != "train":
+                                        raise BundleBuildError(
+                                            f"length-gated row {row_id} is in "
+                                            f"{split}, not train"
+                                        )
+                                    if (
+                                        excluded_train_rows[row_id]["question_family"]
+                                        != component.question_family
+                                    ):
+                                        raise BundleBuildError(
+                                            f"length-gated row {row_id} is not "
+                                            f"{excluded_train_rows[row_id]['question_family']}"
+                                        )
+                                    excluded_found.add(row_id)
+                                    component_excluded += 1
+                                    continue
                                 if (
                                     split == "train"
                                     and training_evidence_ids is not None
@@ -954,10 +993,10 @@ def build(
                                     _write_jsonl_record(question_output, question)
                                     _write_jsonl_record(answer_output, answer)
                         expected_count = component.files[f"{split}.jsonl"]["row_count"]
-                        if component_count != expected_count:
+                        if component_count + component_excluded != expected_count:
                             raise BundleBuildError(
                                 f"{component.section} {split} has "
-                                f"{component_count} rows, "
+                                f"{component_count + component_excluded} rows, "
                                 f"expected {expected_count}"
                             )
                     if split == "train":
@@ -971,6 +1010,10 @@ def build(
                             if row_id in row_ids:
                                 raise BundleBuildError(
                                     f"duplicate aggregate row ID {row_id}"
+                                )
+                            if row_id in excluded_train_rows:
+                                raise BundleBuildError(
+                                    f"length-gated row {row_id} is an S0 replay row"
                                 )
                             row_ids.add(row_id)
                             if training_evidence_ids is not None:
@@ -1000,6 +1043,11 @@ def build(
             row_counts[split] = split_count
             family_counts[split] = dict(split_families)
             stage_counts[split] = dict(split_stages)
+        missing = sorted(set(excluded_train_rows) - excluded_found)
+        if missing:
+            raise BundleBuildError(
+                f"length-gated train rows are not in the corpus: {missing}"
+            )
 
         aggregate_files = {
             f"{split}.jsonl": {
@@ -1054,9 +1102,9 @@ def build(
             "loss_contract": LOSS_CONTRACT,
             "evaluation_contract": EVALUATION_CONTRACT,
             "contract": contract_pin,
-            "stage_order": list(STAGE_ORDER),
-            "train_block_order": [*STAGE_ORDER, "s0_replay"],
-            "disabled_stages": {"S1.5": disabled_s1_5},
+            "stage_order": list(stage_order(contract)),
+            "train_block_order": [*stage_order(contract), "s0_replay"],
+            "disabled_stages": {} if disabled_s1_5 is None else {"S1.5": disabled_s1_5},
             "components": {
                 component.directory: _component_manifest_entry(component, repo_root)
                 for component in components
@@ -1076,6 +1124,13 @@ def build(
                 "s0_metadata_additions_removed": list(
                     replay.metadata_additions
                 ),
+            }
+        if length_gate is not None:
+            corpus_manifest["train_length_gate"] = {
+                "max_length": length_gate["max_length"],
+                "excluded_train_rows": [
+                    dict(row) for row in length_gate["excluded_train_rows"]
+                ],
             }
         corpus_manifest_path = corpus_root / "manifest.json"
         corpus_manifest_temporary = batch.path_for(corpus_manifest_path)
@@ -1104,7 +1159,7 @@ def build(
             "corpus_manifest": _repo_relative(corpus_manifest_path, repo_root),
             "corpus_manifest_sha256": corpus_manifest_sha256,
             "contract": contract_pin,
-            "stage_order": list(STAGE_ORDER),
+            "stage_order": list(stage_order(contract)),
             "validation": panels["validation"],
             "test": panels["test"],
         }

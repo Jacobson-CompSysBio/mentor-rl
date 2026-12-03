@@ -86,9 +86,14 @@ def stage_data(stage: dict, data: Path) -> dict | None:
     versions, previous = [], None
     for name, entry in entries.items():
         path = data / label / "versions" / f"{name}.json"
-        if not path.is_file():
+        if path.is_file():
+            version = json.loads(path.read_text())
+        elif entry.get("summary"):
+            version = {"version": name, "gold": [], "prompts": []}
+        else:
             continue
-        version = json.loads(path.read_text())
+        if entry.get("summary"):
+            version["summary"] = entry["summary"]
         version["gate"] = gate_info(entry.get("gate_report"))
         version["vs_previous"] = None
         if version["gate"]:
@@ -98,6 +103,7 @@ def stage_data(stage: dict, data: Path) -> dict | None:
             previous = version
         version["description"] = text["versions"].get(name)
         version["splits"] = facts.splits(entry)
+        version["corpus_kind"] = "candidate" if entry.get("source_receipt") else "corpus"
         versions.append(version)
     if not versions:
         return None
@@ -164,6 +170,8 @@ def model_runs(stage: dict, versions: list[dict]) -> list[dict]:
     runs, references = [], {}
     for entry in stage.get("models", []):
         gate = gate_info(entry.get("report"), entry.get("test_config"))
+        if gate is None and entry.get("validation_report"):
+            gate = gate_info(entry["validation_report"], entry.get("test_config"))
         run = {key: entry.get(key) for key in ("version", "model", "method", "note", "wandb")}
         run.update(gate=gate, on_disk=entry["version"] in on_disk, reference=None, reasons=[])
         if gate:

@@ -46,11 +46,18 @@ def splits(entry: dict) -> dict | None:
     manifest, and S2 per catalog case. None for a version whose corpus is not
     on disk.
     """
+    if receipt_path := entry.get("source_receipt"):
+        receipt = load(Path(receipt_path))
+        return {"rows": {name: split["rows"] for name, split in receipt["splits"].items()},
+                "replay": {}, "types": {}}
     if not entry.get("corpus_root"):
         return None
     root = Path(entry.get("repo_root", "."))
     corpus = root / entry["corpus_root"]
-    manifest = load(corpus / "manifest.json")
+    path = corpus / "manifest.json"
+    if not path.is_file():
+        return None
+    manifest = load(path)
     types: dict[str, dict[str, int]] = {}
 
     def add(form_counts: dict) -> None:
@@ -68,7 +75,9 @@ def splits(entry: dict) -> dict | None:
         for split, rows in case["counts"].items():
             types.setdefault(case["case_id"], {})[split] = rows
     rows = manifest.get("row_counts") or {name.removesuffix(".jsonl"): file["row_count"]
-                                          for name, file in manifest["files"].items()}
+                                          for name, file in manifest["files"].items()
+                                          if name in {"train.jsonl", "validation.jsonl", "test.jsonl",
+                                                      "legacy_validation.jsonl"} and "row_count" in file}
     replay = manifest.get("budget", {}).get("replay") or {
         "S0": manifest.get("stage_counts", {}).get("train", {}).get("s0_replay", 0)}
     return {"rows": rows, "replay": {stage: n for stage, n in replay.items() if n}, "types": types}

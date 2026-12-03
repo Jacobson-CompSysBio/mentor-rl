@@ -25,7 +25,7 @@ from .contract import (
     system_prompt_sha256,
     tool_definitions,
 )
-from .s1_overlay import apply_s1_overlay, overlay_pin
+from .s1_overlay import apply_s1_overlay, overlay_pin, validation_train_style
 from .s1_prompt_banks import (
     load_prompt_banks,
     metric_names,
@@ -471,7 +471,7 @@ S1_8_SETTING_KEYS = (
 )
 TRAIN_SETTING_KEYS = (
     "train_variant_coverage", "train_metric_reasoning", "train_final_reasoning",
-    "train_decorrelate", "train_targeted_v9",
+    "train_decorrelate", "train_targeted_v9", "validation_reasoning",
 )
 
 PROMPT_TEMPLATES = {
@@ -629,12 +629,18 @@ class Scenario:
     scenario_id: str
     request_index: int = 0
     train_reasoning: bool = False
+    # Validation rows can use the training reasoning style (AGENTS.md); questions stay the same.
+    train_style_reasoning: bool = False
 
     @property
     def source_trace(self) -> str:
         """Return the source trace label."""
 
         return f"S1.8.{self.form}"
+
+    @property
+    def reviewed_reasoning(self) -> bool:
+        return self.split == "train" or self.train_style_reasoning
 
     @property
     def semantic_bucket(self) -> str:
@@ -1531,8 +1537,12 @@ def select_scenarios(
 
     del framing_shares
     _assert_exact_source_settings(settings)
+    validation_train_style_on = validation_train_style(settings)
     scenarios_by_split: dict[str, list[Scenario]] = {}
     for split in SPLITS:
+        reasoning_split = split == "train" or (
+            split == "validation" and validation_train_style_on
+        )
         counts = {form: int(value) for form, value in counts_by_split[split].items()}
         if tuple(counts) != tuple(BUCKET_BY_TRACE):
             raise CorpusBuildError(f"the {split} S1.8 form fields changed")
@@ -1665,9 +1675,10 @@ def select_scenarios(
                     Scenario(
                         **identity,
                         scenario_id=scenario_id,
-                        train_reasoning=split == "train" and bool(
+                        train_reasoning=reasoning_split and bool(
                             settings.get("train_metric_reasoning")
                         ),
+                        train_style_reasoning=reasoning_split and split != "train",
                     )
                 )
         selected.sort(
@@ -1867,7 +1878,7 @@ def _thinking(
 ) -> str:
     """Explain exact name copying, the fixed card, truth, and task scope."""
 
-    if scenario.split == "train" and final_reasoning:
+    if scenario.reviewed_reasoning and final_reasoning:
         template = final_reasoning[scenario.form][scenario.framing]
         bindings = _reasoning_bindings(scenario)
         if "{outer_scope}" in template:
@@ -3134,6 +3145,8 @@ def build_corpus(
             manifest["s1_overlay"] = dict(overlay)
         if prompt_banks is not None:
             manifest["prompt_bank"] = prompt_bank_manifest(prompt_banks)
+        if validation_train_style(settings):
+            manifest["validation_reasoning"] = "train_style"
         if "train_final_reasoning" in settings:
             manifest["train_final_reasoning"] = dict(settings["train_final_reasoning"])
         manifest_path = temporary / "manifest.json"

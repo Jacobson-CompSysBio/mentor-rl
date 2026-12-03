@@ -65,8 +65,14 @@ def load_membership_retry_policy(pin: Mapping[str, Any]) -> dict[str, Any]:
     return policy
 
 
-def assign_membership_retry_cases(scenarios: Sequence[Any]) -> dict[str, str]:
-    """Stratify by membership outcome; hash identities independently of wrappers."""
+def assign_membership_retry_cases(scenarios: Sequence[Any], *, cover_branches: bool = False) -> dict[str, str]:
+    """Stratify by membership outcome; hash identities independently of wrappers.
+
+    With `cover_branches` (S1 v11), the case cycle rotates across the four
+    framing/placement branches of each outcome, so every branch sees every
+    case while the outcome keeps the approved shares; hash order alone can
+    leave a small outcome's branch without a recovered or exhausted case.
+    """
     groups = defaultdict(list)
     identities = set()
     for scenario in scenarios:
@@ -83,8 +89,19 @@ def assign_membership_retry_cases(scenarios: Sequence[Any]) -> dict[str, str]:
     for group in groups.values():
         if len(group) % 4:
             raise ValueError("membership outcomes cannot support the approved retry shares")
-        for index, (_, scenario) in enumerate(sorted(group, key=lambda item: item[0])):
-            cases[scenario.scenario_id] = cycle[index % 4]
+        ordered = sorted(group, key=lambda item: item[0])
+        if not cover_branches:
+            for index, (_, scenario) in enumerate(ordered):
+                cases[scenario.scenario_id] = cycle[index % 4]
+            continue
+        branches = defaultdict(list)
+        for _, scenario in ordered:
+            branches[(scenario.framing, bool(scenario.multiplex_in_harness))].append(scenario)
+        if len(branches) != 4 or len({len(items) for items in branches.values()}) != 1:
+            raise ValueError("membership retry branches are unbalanced")
+        for branch_index, key in enumerate(sorted(branches)):
+            for round_index, scenario in enumerate(branches[key]):
+                cases[scenario.scenario_id] = cycle[(branch_index + round_index) % 4]
     return cases
 
 

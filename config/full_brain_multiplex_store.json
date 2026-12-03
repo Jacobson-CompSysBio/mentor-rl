@@ -1,0 +1,24 @@
+{
+  "schema_version": "mentor-rl-multiplex-store-config-v1",
+  "store_id": "full_brain_multiplex",
+  "output_dir": "data/runtime/full_brain_multiplex_store",
+  "flist": {
+    "path": "/lustre/orion/syb111/proj-shared/Data/H_sap/mentor-ev_multiplexes/brain_multiplexes/full_brain/full_brain_flist.tsv",
+    "sha256": "3961803b67991fb5247ded6f28bfd8bf0f6a9cd33895649438cf631139bec25a",
+    "note": "Ken Smith's full brain flist of 2026-10-06 (205 PEN and 8 non-PEN layers). MENTOR-EV used it for the 20261006_enhanced_edge_sorted_full_brain dendrograms."
+  },
+  "pen_families": ["bulkPEN", "scPEN"],
+  "induce_non_pen_on_pen_universe": true,
+  "layers": {
+    "TFs:brain": {
+      "path": "/lustre/orion/syb111/proj-shared/Data/H_sap/Networks/Transcription_Factor_Target/Brain/TF-target-Pearl2019.to.network.spec.tsv",
+      "sha256": "6e561cabfa9a3c6ca8771863be1ec65a4f9338261a581157fb480b344ac1b33e",
+      "directed": true,
+      "note": "The flist's TF file (networks_filtered/..._cleaned.tsv) was deduplicated as undirected pairs and lost TF-to-target direction. The raw file keeps it; the builder induces it on the PEN universe like the other non-PEN layers."
+    },
+    "cPEN:brain:thalamus:artery_capillary_endothelial_cell": {
+      "name": "scPEN:brain:thalamus:artery_capillary_endothelial_cell",
+      "note": "Label typo in the flist: the file is an allen_brain single-cell network (scrna-seq/.../thalamus_artery-capillary-endothelial-cell)."
+    }
+  }
+}

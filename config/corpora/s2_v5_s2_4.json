@@ -1,0 +1,129 @@
+{
+  "schema_version": "mentor-rl-s2-family-candidate-config-v1",
+  "candidate_id": "s2_v5_s2_4_request_grounded",
+  "family": "S2.4",
+  "renderer": "runtime.world_model.s2_neighbor_map_reasoning",
+  "case_specs": {
+    "path": "runtime/world_model/s2_case_specs_v2.json",
+    "sha256": "78178a61298bf401495a2ac83c44fcd7abe7ff32b23620f4169e0a7426c94f3c"
+  },
+  "sources": {
+    "train": {
+      "path": "data/world_model_v4/diagnostics/s2_v4_s2_4_reasoning/rows.jsonl",
+      "sha256": "19630f163d2cce06ccbbc48e2afd29d9de651c7cab92ec36b0483da5a56989ac"
+    },
+    "validation": {
+      "path": "data/world_model_v4/diagnostics/s2_v4_validation_s2_4_reasoning/rows.jsonl",
+      "sha256": "905c86e22a040e8398685788f97b3c2ee2c872da31e9fa934f7b725f5f43ef2c"
+    }
+  },
+  "preserve_source_changes": {
+    "path": "data/world_model_v4/diagnostics/s2_v4_sources_s2_4/changes.jsonl",
+    "sha256": "2fc7e37ef5c502d0eaf692296c0237fb45734eafb82d6e449945c79fb98ed091"
+  },
+  "quotas": {
+    "train": {
+      "S2.4.1": 512,
+      "S2.4.2": 512,
+      "S2.4.3": 512,
+      "S2.4.4": 512,
+      "S2.4.5": 512,
+      "S2.4.6": 512,
+      "S2.4.7": 512,
+      "S2.4.8": 512,
+      "S2.4.9": 512,
+      "S2.4.10": 512,
+      "S2.4.11": 512,
+      "S2.4.12": 512,
+      "S2.4.13": 512,
+      "S2.4.14": 512,
+      "S2.4.15": 512,
+      "S2.4.16": 512,
+      "S2.4.17": 512,
+      "S2.4.18": 512,
+      "S2.4.19": 512,
+      "S2.4.20": 512,
+      "S2.4.21": 512,
+      "S2.4.22": 512,
+      "S2.4.23": 512,
+      "S2.4.24": 512
+    },
+    "validation": {
+      "S2.4.1": 64,
+      "S2.4.2": 64,
+      "S2.4.3": 64,
+      "S2.4.4": 64,
+      "S2.4.5": 64,
+      "S2.4.6": 64,
+      "S2.4.7": 64,
+      "S2.4.8": 64,
+      "S2.4.9": 64,
+      "S2.4.10": 64,
+      "S2.4.11": 64,
+      "S2.4.12": 64,
+      "S2.4.13": 64,
+      "S2.4.14": 64,
+      "S2.4.15": 64,
+      "S2.4.16": 64,
+      "S2.4.17": 64,
+      "S2.4.18": 64,
+      "S2.4.19": 64,
+      "S2.4.20": 64,
+      "S2.4.21": 64,
+      "S2.4.22": 64,
+      "S2.4.23": 64,
+      "S2.4.24": 64
+    }
+  },
+  "replacements": {
+    "seed": 20261124,
+    "maximum_per_type": 128,
+    "source_attempts_per_type": 2048,
+    "request_indices": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "wrapper_indices": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31
+    ],
+    "preserve_cases": [
+      "S2.4.21",
+      "S2.4.22"
+    ],
+    "maximum_displayed_neighbors": 8
+  },
+  "output": "data/world_model_v4/diagnostics/s2_v5_s2_4_candidate"
+}

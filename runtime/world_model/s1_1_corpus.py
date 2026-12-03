@@ -34,7 +34,7 @@ from .s0_corpus import (
     assign_evaluation_components,
     build_identity_components,
 )
-from .s1_overlay import apply_s1_overlay, overlay_pin
+from .s1_overlay import apply_s1_overlay, overlay_pin, validation_train_style
 from .s1_lookup_retry import (
     assign_retry_cases,
     audit_retry_row,
@@ -46,7 +46,7 @@ from .s1_prompt_banks import (
     identity_prompts,
     prompt_bank_manifest,
 )
-from .source_index import check_source_index
+from .source_index import check_source_index, multiplex_gene_ids
 from .sources import (
     MOUSE_GENE_ID_PATTERN,
     file_sha256,
@@ -168,6 +168,12 @@ class Scenario:
     input_value: str
     distractor: GeneFact | None = None
     paired_success_id: str | None = None
+    # Validation rows can use the training reasoning style (AGENTS.md); not part of scenario_id.
+    train_style_reasoning: bool = False
+
+    @property
+    def reviewed_reasoning(self) -> bool:
+        return self.split == "train" or self.train_style_reasoning
 
     @property
     def source_trace(self) -> str:
@@ -362,7 +368,10 @@ def build_fact_pools(
         }
         for split in ("train", "validation", "test")
     }
-    multiplex_genes = frozenset(payload["multiplex_gene_ids"])
+    multiplex_genes = {
+        split: frozenset(multiplex_gene_ids(payload, split))
+        for split in ("train", "validation", "test")
+    }
     for component in components:
         split = assignments.get(component.split_unit, "train")
         for identity in component.facts:
@@ -381,7 +390,7 @@ def build_fact_pools(
             pools[split]["current"].append(fact)
             membership_pool = (
                 "membership_present"
-                if gene_id in multiplex_genes
+                if gene_id in multiplex_genes[split]
                 else "membership_absent"
             )
             pools[split][membership_pool].append(fact)
@@ -931,7 +940,7 @@ def build_row(
     evidence: list[list[str]] = []
     membership_reasoning = (
         membership_reasoning
-        if scenario.split == "train" and scenario.form in {9, 10, 11} else None
+        if scenario.reviewed_reasoning and scenario.form in {9, 10, 11} else None
     )
 
     if scenario.form in {4, 5}:
@@ -1156,7 +1165,7 @@ def build_row(
             final_thinking = (
                 "The graph result directly answers the membership question."
             )
-            if not present and scenario.split == "train" and absent_reasoning:
+            if not present and scenario.reviewed_reasoning and absent_reasoning:
                 final_thinking = absent_reasoning
             if membership_reasoning is not None:
                 final_thinking = membership_reasoning[scenario.framing].format(
@@ -1248,12 +1257,12 @@ def build_row(
                 scenario, call_result.output, release=release
             )
 
-    if scenario.split == "train" and scenario.form in {2, 3} and final_reasoning:
+    if scenario.reviewed_reasoning and scenario.form in {2, 3} and final_reasoning:
         bindings = {"symbol": final_answer["result"]["gene_symbol"]}
         if scenario.form == 2:
             bindings["gene_id"] = final_answer["result"]["gene_id"]
         final_thinking = final_reasoning.format(**bindings)
-    if (scenario.split == "train" and scenario.form == 6
+    if (scenario.reviewed_reasoning and scenario.form == 6
             and id_confirmation_reasoning):
         final_thinking = id_confirmation_reasoning[scenario.framing].format(
             gene_id=call_result.output["gene_id"],
@@ -1389,6 +1398,12 @@ def audit_rows(
             retry_case = (
                 (train_retry_cases or {}).get(row_id) if split == "train" else None
             )
+            if (
+                split != "train" and scenario.train_style_reasoning
+                and scenario.form == 8 and train_retry_cases
+            ):
+                # Training-style validation failures use the no-retry thought.
+                retry_case = "no_retry"
             wanted_calls = expected_calls[scenario.form]
             wanted_status = expected_status[scenario.form]
             if retry_case is not None:
@@ -1406,7 +1421,7 @@ def audit_rows(
                 raise CorpusBuildError(
                     f"form {scenario.form} emitted status {answer['status']!r}"
                 )
-            if (split == "train" and scenario.form == 6
+            if (scenario.reviewed_reasoning and scenario.form == 6
                     and train_id_confirmation_reasoning):
                 lookup = row["messages"][-2]["content"]
                 expected_request = _question(scenario, multiplex_id="", prompts=prompts)
@@ -1552,7 +1567,9 @@ def _write_json(path: Path, value: Mapping[str, Any]) -> None:
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
 
 
-def _validate_corpus(path: Path) -> None:
+def _validate_corpus(path: Path, overlay: Mapping[str, str] | None = None) -> None:
+    """Run the semantic validator, against the overlaid contract if any."""
+
     validator = (
         REPOSITORY_ROOT
         / "agents"
@@ -1560,8 +1577,9 @@ def _validate_corpus(path: Path) -> None:
         / "s1_kit"
         / "validate.py"
     )
+    overlay_args = ["--overlay", str(REPOSITORY_ROOT / overlay["path"])] if overlay is not None else []
     result = subprocess.run(
-        [sys.executable, str(validator), str(path)],
+        [sys.executable, str(validator), *overlay_args, str(path)],
         cwd=REPOSITORY_ROOT,
         capture_output=True,
         text=True,
@@ -1682,12 +1700,26 @@ def build_corpus(
         prompts=prompts,
         train_decorrelate=train_decorrelate,
     )
+    if validation_train_style(settings):
+        scenarios_by_split["validation"] = [
+            replace(item, train_style_reasoning=True)
+            for item in scenarios_by_split["validation"]
+        ]
 
-    runtime = WorldModelToolRuntime.from_source_index(
-        source_index_path,
-        contract=contract,
-        evidence_id_factory=EvidenceSequence(),
-    )
+    # One runtime per split, sharing one evidence sequence: a context-lattice
+    # index answers membership from that split's view of the multiplex.
+    evidence_ids = EvidenceSequence()
+    lattice_index = "multiplex" in payload
+    runtimes = {
+        split: WorldModelToolRuntime.from_source_index(
+            source_index_path,
+            contract=contract,
+            evidence_id_factory=evidence_ids,
+            split=split if lattice_index else None,
+        )
+        for split in ("train", "validation", "test")
+    }
+    runtime = runtimes["train"]
     tools = tool_definitions(contract)
     rows_by_split: dict[str, list[dict[str, Any]]] = {}
     evidence_calls: list[list[str]] = []
@@ -1696,7 +1728,7 @@ def build_corpus(
         for scenario in scenarios_by_split[split]:
             row, row_evidence = build_row(
                 scenario,
-                runtime=runtime,
+                runtime=runtimes[split],
                 contract=contract,
                 tools=tools,
                 unknown_multiplex_id=str(settings["unknown_multiplex_id"]),
@@ -1735,6 +1767,19 @@ def build_corpus(
                 )
                 rows_by_split["train"][index] = row
                 evidence_calls.extend(added_evidence)
+        if validation_train_style(settings):
+            # Validation failures make no retry, so they take the reviewed
+            # no-retry thought. Their tool outputs and answers stay unchanged.
+            for index, row in enumerate(rows_by_split["validation"]):
+                if row["metadata"]["form"] != 8:
+                    continue
+                revised, added_evidence = render_retry_case(
+                    row, case="no_retry", runtime=runtimes["validation"], policy=retry_policy,
+                )
+                if added_evidence:
+                    raise CorpusBuildError("a no-retry render produced evidence")
+                revised["messages"][-1]["content"] = row["messages"][-1]["content"]
+                rows_by_split["validation"][index] = revised
 
     evidence_ids = [item[0] for item in evidence_calls]
     if len(evidence_ids) != len(set(evidence_ids)):
@@ -1767,7 +1812,7 @@ def build_corpus(
         for split, path in paths.items():
             _write_jsonl(path, rows_by_split[split])
             if validate:
-                _validate_corpus(path)
+                _validate_corpus(path, overlay)
 
         form_count_manifest = {
             split: {
@@ -1856,6 +1901,8 @@ def build_corpus(
             manifest["contract"]["s1_overlay"] = dict(overlay)
         if decorrelation_audit is not None:
             manifest["train_decorrelation"] = decorrelation_audit
+        if validation_train_style(settings):
+            manifest["validation_reasoning"] = "train_style"
         if prompt_banks is not None:
             manifest["prompt_bank"] = prompt_bank_manifest(prompt_banks)
         if train_form_pins:

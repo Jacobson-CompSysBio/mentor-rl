@@ -41,8 +41,9 @@ def shard_identity(args, panel):
 
 
 def panel_for(args, matrix):
+    sample = None if args.sample_rows is None else {"rows": args.sample_rows, "seed": args.sample_seed}
     return load_panel(matrix, args.evaluated_stage, args.split,
-                      validation_report=args.validation_report, export_dir=args.export_dir)
+                      validation_report=args.validation_report, export_dir=args.export_dir, sample=sample)
 
 
 def generate(args, matrix, arm):
@@ -156,6 +157,9 @@ def main():
     parser.add_argument("--tiny-model", action="store_true")
     parser.add_argument("--cpu-smoke", action="store_true")
     parser.add_argument("--diagnostic", action="store_true")
+    parser.add_argument("--sample-rows", type=int,
+                        help="Score a stratified sample of this many sealed test rows (see stratified_sample)")
+    parser.add_argument("--sample-seed", type=int, default=0)
     args = parser.parse_args()
     if args.replicas < 1 or not 0 <= args.replica < args.replicas:
         parser.error("Invalid replica index/count")

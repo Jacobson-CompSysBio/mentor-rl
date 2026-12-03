@@ -37,7 +37,7 @@ def gate_info(path: str | None, test_config: str | None = None) -> dict | None:
     config's hash in panel_identity, so test_config pins that config in the
     registry and is read only when its hash matches.
     """
-    if not path:
+    if not path or not Path(path).is_file():
         return None
     report = json.loads(Path(path).read_text())
     contract = Path(path).parent.parent / "run_contract"

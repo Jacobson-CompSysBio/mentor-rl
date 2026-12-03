@@ -201,6 +201,47 @@ class InklingMemoryTests(unittest.TestCase):
                 del first, second, output, outputs
                 gc.collect()
 
+    def test_routing_replay_keeps_offload_and_matches_checked_gradients(self):
+        # Replay sets each layer's checkpoint function; the offload must then wrap it.
+        config = tiny_config(inkling_config(), vocab_size=64)
+        matrix = json.loads((ROOT / "config/world_model_s0_model_comparison.json").read_text())
+        for mode in ("full", "lora"):
+            with self.subTest(mode=mode):
+                arm = next(a for a in matrix["arms"] if a["model"] == "inkling" and a["mode"] == mode)
+                torch.manual_seed(907)
+                checked = model_loader(config).from_config(copy.deepcopy(config), dtype=torch.float32,
+                    attn_implementation="eager", experts_implementation="eager")
+                checked = configure_fine_tuning(checked, arm)
+                replayed = copy.deepcopy(checked)
+                enable_activation_checkpointing(checked)
+                self.assertEqual(enable_activation_checkpointing(replayed, policy="reentrant_with_routing_replay_v2"), [])
+                policy = replayed._inkling_memory_policy
+                self.assertEqual(policy.checkpoint_modules, 2)
+                tokens = torch.tensor([[1, 5, 7, 12, 19, 3, 15, 6, 21]])
+                outputs = []
+                for model in (checked, replayed):
+                    model.train()
+                    with patch.object(model._inkling_memory_policy, "_eligible", side_effect=lambda t: t.is_floating_point()), \
+                            patch.object(model._inkling_memory_policy, "_copy_to_host", side_effect=lambda t: t.detach().clone()):
+                        output = model(input_ids=tokens, labels=tokens, use_cache=False)
+                        output.loss.backward()
+                    outputs.append(output.logits.detach())
+                torch.testing.assert_close(outputs[1], outputs[0], rtol=0, atol=0)
+                left = dict(checked.named_parameters())
+                for name, param in replayed.named_parameters():
+                    self.assertEqual(param.grad is None, left[name].grad is None, name)
+                    if param.grad is not None:
+                        torch.testing.assert_close(param.grad, left[name].grad, rtol=0, atol=0, msg=name)
+                self.assertGreater(policy.offloaded_tensors, 0)
+                self.assertEqual(policy.checkpoint_calls, 2)
+                replay = replayed._routing_replay_statistics
+                self.assertEqual((replay["forwards"], replay["replays"]), (2, 2))
+                routed = sum(type(m).__name__ == "InklingMoE" for m in replayed.modules())
+                self.assertGreaterEqual(routed, 1)
+                self.assertEqual(replay["topk_operations"], routed)
+                del checked, replayed, output, outputs
+                gc.collect()
+
     def test_install_requires_configured_checkpointing(self):
         config = tiny_config(inkling_config(), vocab_size=64)
         model = model_loader(config).from_config(config, dtype=torch.float32,

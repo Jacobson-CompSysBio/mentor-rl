@@ -10,7 +10,7 @@ import torch
 from transformers import AutoConfig
 
 from scripts.world_model_comparison_handoff import (
-    create_parent_validation_receipt, load_parent_adapter, load_parent_full_weights,
+    create_gate_override, create_parent_validation_receipt, load_parent_adapter, load_parent_full_weights,
     validate_parent_export,
 )
 from scripts.world_model_s0_comparison import file_sha256
@@ -107,6 +107,42 @@ class CurriculumHandoffTests(unittest.TestCase):
                 report.write_text(json.dumps(dict(original, **change)))
                 with self.assertRaises(ValueError):
                     create_parent_validation_receipt(parent, report, self.directory / "must-not-exist.json")
+                self.assertFalse((self.directory / "must-not-exist.json").exists())
+
+    def test_override_accepts_only_its_named_failed_checks_with_approval(self):
+        parent = self.fixture_export()
+        report = self.validation(parent)
+        original = json.loads(report.read_text())
+        failed = dict(original, complete_coverage=True, gate={"passed": False, "checks": {
+            "family_final_answer_accuracy": True, "family_payload_accuracy": False, "status_exact": False}})
+        report.write_text(json.dumps(failed))
+        approval = dict(approved_by="user", approved_on="2026-12-02", reason="fixture")
+        with self.assertRaisesRegex(ValueError, "did not pass"):
+            create_parent_validation_receipt(parent, report, self.directory / "plain.json")
+        with self.assertRaisesRegex(ValueError, "approved"):
+            create_gate_override(parent, report, self.directory / "no-reason.json", **dict(approval, reason=" "))
+        gate_path = self.directory / "override.json"
+        receipt = create_gate_override(parent, report, gate_path, **approval)
+        self.assertEqual(receipt["overridden_checks"], ["family_payload_accuracy", "status_exact"])
+        identity = validate_parent_export(parent, self.matrix, self.arm, parent_validation_report=gate_path)
+        self.assertEqual(identity["validation"]["gate_override"]["approval"]["reason"], "fixture")
+        # A receipt cannot be stretched to cover a different set of failures.
+        stored = json.loads(gate_path.read_text())
+        for checks in (["family_payload_accuracy"], ["family_payload_accuracy", "status_exact", "extra"]):
+            gate_path.write_text(json.dumps(dict(stored, overridden_checks=checks)))
+            with self.assertRaisesRegex(ValueError, "exactly the failed"):
+                validate_parent_export(parent, self.matrix, self.arm, parent_validation_report=gate_path)
+        gate_path.write_text(json.dumps(dict(stored, approval={})))
+        with self.assertRaisesRegex(ValueError, "approval"):
+            validate_parent_export(parent, self.matrix, self.arm, parent_validation_report=gate_path)
+        # Coverage failures and passing gates are never overridable.
+        for change in ({"gate": {"passed": False, "checks": {"family_final_answer_accuracy": True,
+                                                              "complete_coverage": False}}},
+                       {"complete_coverage": False}, {"gate": original["gate"]}):
+            with self.subTest(change=change):
+                report.write_text(json.dumps(dict(failed, **change)))
+                with self.assertRaises(ValueError):
+                    create_gate_override(parent, report, self.directory / "must-not-exist.json", **approval)
                 self.assertFalse((self.directory / "must-not-exist.json").exists())
 
     def test_production_requires_same_stage_model_mode_tokenizer_and_complete_weights(self):

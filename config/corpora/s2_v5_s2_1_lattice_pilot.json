@@ -1,0 +1,35 @@
+{
+  "schema_version": "mentor-rl-s2-family-candidate-config-v1",
+  "candidate_id": "s2_v5_s2_1_lattice_pilot",
+  "family": "S2.1",
+  "context_lattice": {
+    "manifest": {
+      "path": "data/runtime/full_brain_context_lattice/manifest.json",
+      "sha256": "df407586d9ed4c06c608e54bf684eb403bc49b485b7d0604389629985faadd36"
+    },
+    "seed": 20261203,
+    "network_count_upper_bounds": [1, 5, 20, 60],
+    "contexts_per_stratum": {"train": 3, "validation": 3}
+  },
+  "registry_index": {
+    "path": "data/world_model_v4/source_indexes/world_model_source_index_0891c374b6a75eb09f987ccf74a844adfac41321853089baa840db56c5407a6e.json.gz",
+    "sha256": "eea14863a3bc34b3ea4578e980297df930fbad1e28692a21426d748cbbc06642",
+    "logical_sha256": "0891c374b6a75eb09f987ccf74a844adfac41321853089baa840db56c5407a6e"
+  },
+  "case_specs": {
+    "path": "runtime/world_model/s2_case_specs_v2.json",
+    "sha256": "78178a61298bf401495a2ac83c44fcd7abe7ff32b23620f4169e0a7426c94f3c"
+  },
+  "split_policy": {"seed": 20261028},
+  "sampling": {
+    "seed": 20261129,
+    "degree_upper_bounds": [0, 1, 2, 4, 8, 16, 32, 64, 256, 1024],
+    "anchors_per_degree_stratum": 4,
+    "native_anchors_per_degree_stratum": 16,
+    "partners_per_anchor": 8,
+    "maximum_complete_native_entries": 8,
+    "frame_allocation": "anchor_layer_stratified",
+    "rows_per_case_per_context": {"train": 2, "validation": 2}
+  },
+  "output": "data/world_model_v4/diagnostics/s2_v5_s2_1_lattice_pilot"
+}
