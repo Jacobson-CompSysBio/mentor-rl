@@ -175,7 +175,7 @@ stages:
     sample_seed: 0
 
   - stage: S2
-    status: built
+    status: training
     current: v6
     versions:
       - version: v1
@@ -261,6 +261,20 @@ stages:
         method: full fine-tune
         note: Qualification 6042412 failed with a HIP kernel error. Dependent training 6042413 was cancelled.
         report: null
+      - version: v6
+        model: gpt-oss-120b
+        method: LoRA r32 from S1 v10
+        note: Training 6070739 is queued after qualification 6070738. The v6 corpus retains S1 v11 replay.
+        report: data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261203T183223Z/oss120b-s0-lora-r32/s2/test-s2/metrics.json
+        validation_report: data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261203T183223Z/oss120b-s0-lora-r32/s2/validation-s2/metrics.json
+        test_config: data/world_model_v4/corpora/s2_production_v6_8k_handoff/generation.json
+      - version: v6
+        model: gpt-oss-120b
+        method: Full fine-tune from S1 v10
+        note: Training 6070743 is queued after qualification 6070742. The v6 corpus retains S1 v11 replay.
+        report: data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261203T183223Z/oss120b-s0-full/s2/test-s2/metrics.json
+        validation_report: data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261203T183223Z/oss120b-s0-full/s2/validation-s2/metrics.json
+        test_config: data/world_model_v4/corpora/s2_production_v6_8k_handoff/generation.json
       - version: v6
         model: gpt-oss-120b
         method: LoRA r32

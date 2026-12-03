@@ -116,3 +116,9 @@ Build and verify with the existing entry points from the repository root.
 2. Run `python scripts/assemble_world_model_s2_source_corpus.py --config config/corpora/s2_v6_assembly.json --freeze-promotion`, then run the same command without `--freeze-promotion`.
 3. Run `python scripts/verify_world_model_s2_source_assembly.py --config config/corpora/s2_v6_assembly.json --output-report data/world_model_v4/diagnostics/s2_v6_lattice_candidates/production_verification.json`.
 4. Prepare the comparison recipe with `python scripts/assemble_world_model_s2_source_corpus.py --config config/corpora/s2_v6_assembly.json --prepare-comparison config/world_model_s2_model_comparison_v5.json --parent-comparison config/world_model_s1_model_comparison_v11.json`. The pinned comparison matrix and evaluator are emitted under the corpus handoff directory. The shared comparison trainer requires same-mode exports from the pinned S1 recipe with a passing structured validation report.
+
+### Comparison initialized from S1 v10
+
+The GPT-OSS-120B LoRA run 6070739 follows GPU qualification 6070738 and starts from the archived S1 v10 adapter from training job 5768596. Its checkpoint passed the original S1 v10 structured gate. The full fine-tune 6070743 follows GPU qualification 6070742 and starts from the gate-passing S1 v10 full export from training job 6030951. The shared comparison trainer uses fresh optimizers for both arms.
+
+This comparison uses the verified S2 v6 corpus with S1 v11 replay and the same frozen v6 promotion panel. Both plans schedule structured generation validation after training. Sealed tests run after the validation gate passes. The separate S1 v11 initialization handoff is available for a later resubmission.

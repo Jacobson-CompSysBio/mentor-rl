@@ -170,6 +170,8 @@ def model_runs(stage: dict, versions: list[dict]) -> list[dict]:
     runs, references = [], {}
     for entry in stage.get("models", []):
         gate = gate_info(entry.get("report"), entry.get("test_config"))
+        if gate is None and entry.get("validation_report"):
+            gate = gate_info(entry["validation_report"], entry.get("test_config"))
         run = {key: entry.get(key) for key in ("version", "model", "method", "note", "wandb")}
         run.update(gate=gate, on_disk=entry["version"] in on_disk, reference=None, reasons=[])
         if gate:
