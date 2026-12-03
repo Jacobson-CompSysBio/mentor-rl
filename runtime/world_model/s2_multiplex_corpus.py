@@ -50,7 +50,8 @@ def prepare(config, root, *, lattice=None):
 
 
 def _native_pairs(parent,config,kind):
-    view,index=parent['view'],parent['native_index'];frames={'train':{},'validation':{}};cells=[]
+    view,index=parent['view'],parent['native_index'];cells=[]
+    frames = {split: {} for split in parent.get('source_splits', ('train', 'validation'))}
     domain=parent['domain']
     directed=[name for name in view.layer_order if view.layers[name].directed]
     undirected=[name for name in view.layer_order if not view.layers[name].directed]

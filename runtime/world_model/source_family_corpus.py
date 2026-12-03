@@ -69,9 +69,9 @@ def prepare(config, root, *, lattice=None):
         parent['groups'] = {g: gene_group(g, parent['seed'])
             for g in parent['view'].multiplex_nodes | registry.symbols_by_id.keys()}
         parent['global_pools'] = {s: sorted(g for g in parent['view'].multiplex_nodes if parent['groups'][g][1] == s)
-            for s in ('train', 'validation')}
+            for s in parent.get('source_splits', ('train', 'validation'))}
         parent['outside_pools'] = {s: sorted(g for g in registry.symbols_by_id if g not in parent['view'].multiplex_nodes
-                                           and parent['groups'][g][1] == s) for s in ('train', 'validation')}
+                                           and parent['groups'][g][1] == s) for s in parent.get('source_splits', ('train', 'validation'))}
     return foundation, parents, bundle, baseline
 
 

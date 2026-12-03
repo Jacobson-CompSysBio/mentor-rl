@@ -1,0 +1,306 @@
+{
+  "schema_version": "mentor-rl-world-model-s2-test-v5",
+  "evaluation_id": "world_model_s2_120b_test_v5_512n",
+  "evaluation_contract": "held_out_s2_structured_rollout_v1",
+  "training": {
+    "config": "config/world_model_s2_120b_training_v5_184n.json",
+    "training_id": "world_model_s2_120b_training_v5_184n",
+    "checkpoint_root": "data/world_model_v4/checkpoints/s2_v5_184n/oss120b-plain-base-tokenizer-lora-r32",
+    "checkpoint_binding": "completed_slurm_job_v1",
+    "config_sha256": "8d03d6413267e8be4b89c7e029af2a9f6ea7970a10f5724ccdbd926aef06c6fc",
+    "schema_version": "mentor-rl-world-model-s2-120b-training-v5"
+  },
+  "model": {
+    "model_id": "gpt-oss-120b-bf16",
+    "path": "../models/gpt-oss-120b-bf16",
+    "model_identity_sha256": "905e86330e48859268f5e51fd569acf619e6030e1508b37e6a82e61dcf0c7889",
+    "base_model_artifact_schema": "mentor-rl-base-model-artifact-v2",
+    "base_model_artifact_sha256": "b1713d10cbba7c69498037d7712c5988db95804dc62c614111e1f470d16449bc",
+    "weight_shard_count": 36
+  },
+  "corpus": {
+    "root": "data/world_model_v4/corpora/s2_production_v5_8k",
+    "manifest_sha256": "e3b42f47e59e7ccb94686c85ccf0b032f0949b3a8643cd2e15e1118adf479302",
+    "train_sha256": "3dd1db35f7d1fd8efc378d6f78d9e443fbab7138368c2a88fcef002c6edcb0e4",
+    "train_rows": 228600,
+    "validation_sha256": "75a124549f4969b5f957b17d72de79ae216f4111909e4387dcce281b90cf856f",
+    "validation_rows": 22540,
+    "test_sha256": "10bba6a380feb107f5b7763b95860957da1abcf2d4324f0273c47362d75bd6b9",
+    "test_rows": 25216,
+    "test_panel_id": "335950a9b202d0ef9b76b2b23019e4e43638c3e8419dd1fb3feb270dd1ca8d0a"
+  },
+  "test_panel": {
+    "evaluator_root": "data/world_model_v4/eval/s2_v1",
+    "evaluator_manifest": "manifest.json",
+    "evaluator_manifest_sha256": "79b0fcfd04c4ed9eedb9d398119bf6be78a7e908e165873ea3d1637d23246ee5",
+    "questions_file": "test_questions.jsonl",
+    "questions_sha256": "0b60dc7ea96031baa5b87a000a70e9de5eb20a10b5febb39ac078ac00c9471c9",
+    "answer_key_file": "test_answer_key.jsonl",
+    "answer_key_sha256": "e27144117ec11e2e65710ccc37dda3fefb5dc92f2c11a2cc13f9b6b05f7ed811",
+    "test_panel_id": "335950a9b202d0ef9b76b2b23019e4e43638c3e8419dd1fb3feb270dd1ca8d0a",
+    "row_count": 25216,
+    "required_family_count": 13,
+    "required_case_count": 394
+  },
+  "generation": {
+    "num_nodes": 512,
+    "tasks_per_node": 1,
+    "gpus_per_node": 8,
+    "batch_size": 4,
+    "max_tool_call_tokens": 1024,
+    "max_final_prompt_tokens": 8191,
+    "max_new_tokens": 4096,
+    "max_total_tokens": 8192,
+    "maximum_tool_calls": 4,
+    "do_sample": false,
+    "enable_thinking": true,
+    "reasoning_effort": "low",
+    "history_policy": "retain_current_turn",
+    "seed": 900913,
+    "local_files_only": true
+  },
+  "gate": {
+    "profile": "structured_95_v1",
+    "minimum_structured_accuracy": 0.95,
+    "require_complete_coverage": true,
+    "require_network_used_false": true
+  },
+  "tracking": {
+    "entity": "jail-ai",
+    "project": "mentor-sft",
+    "resume_training_run": true,
+    "resume_policy": "must",
+    "publish_after_complete_scoring": true
+  },
+  "methods": [
+    {
+      "method_id": "oss120b-plain-base-tokenizer-lora-r32",
+      "tokenizer_method": "plain_base_tokenizer",
+      "tokenizer_path": "data/world_model_v2/sft/s0_human_identifier_tokenizers_v4/plain_base_tokenizer/tokenizer",
+      "tokenizer_manifest": "data/world_model_v2/sft/s0_human_identifier_tokenizers_v4/plain_base_tokenizer/tokenizer_manifest.json",
+      "tokenizer_manifest_sha256": "245163b5189a64afb8e5b061585f90d4c15bcf94599b68307e9ff008880fe3c0",
+      "tokenizer_artifacts_sha256": "be21ce55523f893dc49e5ec7433f627372eebc1b9ac39dcdca5af8c7561e8d2f",
+      "checkpoint_kind": "lora",
+      "fine_tune_configuration": "lora_r32",
+      "output_root": "data/world_model_v4/eval_runs/s2_v5_120b_test/oss120b-plain-base-tokenizer-lora-r32"
+    }
+  ],
+  "comparison_baseline": {
+    "config": "config/world_model_s2_120b_test_v1_512n.json",
+    "config_sha256": "8d1149503ff9b708eb1d00b0ab92b9dfb12dd3277551e0d14b06cd4205785356",
+    "purpose": "same_inner_test_panel_comparison"
+  },
+  "implementation_files": [
+    {
+      "path": "world_model_comparison_validation_eval.slurm",
+      "sha256": "1b6ed25eb933e24f9b6c132125f6d94838260a64dd25a65a50148b88ecd9d7c3"
+    },
+    {
+      "path": "scripts/run_world_model_comparison_eval.py",
+      "sha256": "cce8f51a3f330901f98a1450ffd1bc6150eeb75c9d54b7dac7b6ee2a67640fbd"
+    },
+    {
+      "path": "scripts/world_model_comparison_eval.py",
+      "sha256": "73b9c7a1c471cc13db69299344ac9c34c1ac13bd281b0bafeeb836323a99e0a7"
+    },
+    {
+      "path": "scripts/world_model_comparison_inference.py",
+      "sha256": "328205b734780b7bd629a98b5ef3eaa892316f9b1c1f486c3923ec08b5e6b792"
+    },
+    {
+      "path": "scripts/world_model_comparison_tp.py",
+      "sha256": "1c4aa9c0630828ebf3e74a34c42a58f11b0e851dadc20b3c894d0acd6da7664a"
+    },
+    {
+      "path": "scripts/world_model_comparison_handoff.py",
+      "sha256": "f692e8db20d793fbfac21021371c2cc5d92a47a9a9497acb58f887e2e9e540fb"
+    },
+    {
+      "path": "scripts/world_model_s0_zero3.py",
+      "sha256": "4366f66d7372bb86ab92f25ee9fc0d694862958565c403d15d0a418aabcd7d65"
+    },
+    {
+      "path": "scripts/world_model_s0_comparison.py",
+      "sha256": "80672b867901633b3ac9fa19ae698b916fd23ff85e88bd321482de63e0534da3"
+    },
+    {
+      "path": "scripts/world_model_comparison_data.py",
+      "sha256": "ab94030a142cdd2a731f713e07fcd433bc98986afa6922a4f5741a77ce8700c4"
+    },
+    {
+      "path": "scripts/world_model_comparison_runtime.py",
+      "sha256": "12a5976e92dc312c21e63587ef50fe776e9e5eda189f5ada5bd1eb94d94d5054"
+    },
+    {
+      "path": "scripts/publish_comparison_final_eval.py",
+      "sha256": "60cfa6c05838b2b22f6e3b1550f44d78c3474f4910ed7baad065507a879eb8ff"
+    },
+    {
+      "path": "runtime/world_model/s2_alarm_inference_v3.py",
+      "sha256": "05fb3804301dc3ecf6c9faf25cfaae91e3cd9184373efb4aafdb9a03e1859b99"
+    },
+    {
+      "path": "runtime/world_model/s2_validation_alarm_v3.py",
+      "sha256": "5b9ddb5cde04f3e77ba0012af289d6cd9711fe333494ecd66e0524c5d6408b81"
+    },
+    {
+      "path": "scripts/build_world_model_s2_eval_bundle.py",
+      "sha256": "06f589d6cabcd187309577a082977a928892fdd109a4f3a306b152f3d45ef100"
+    },
+    {
+      "path": "scripts/build_world_model_s2_generation_bundle.py",
+      "sha256": "0b9862b433f58461fdbbd558ac78ad4f5a58c805e85695a56e948a5719c1b45c"
+    },
+    {
+      "path": "scripts/evaluate_world_model_s2.py",
+      "sha256": "8f0b0d90d74e2d16d50f938bd8a0314003cdca884cdac9d0c33e912943940b54"
+    },
+    {
+      "path": "scripts/run_world_model_s1_exact_generation.py",
+      "sha256": "20f266a68b0748266847462d5797fb7be8431a00f90a15953b957b83530d2c29"
+    },
+    {
+      "path": "scripts/run_world_model_s2_exact_generation.py",
+      "sha256": "4031596939945bc5c723dd6a1e5b4ba6550342830dc371ee6293755391f9a5ff"
+    },
+    {
+      "path": "scripts/run_world_model_s2_validation_alarm.py",
+      "sha256": "7dce46adfa51cfad88f0cc834aeaad9275e75c77c69136040fa7e5f1293f561a"
+    },
+    {
+      "path": "scripts/validate_world_model_s2_eval_contract_v4.py",
+      "sha256": "0b5ad851d3d6aa107a552bf71a2611b84bf18a4703b1de5b417a52a6dd598821"
+    },
+    {
+      "path": "scripts/world_model_s1_eval_common.py",
+      "sha256": "6a02008704b5aaa9616e9d244fff52203332fe0ad8f4bae03dc11701f855a9c8"
+    },
+    {
+      "path": "world_model_s2_eval.slurm",
+      "sha256": "e4bbe47db9fea069f153d37fe4a836257150e43f71f581da96b7bda639a04548"
+    },
+    {
+      "path": "world_model_s2_validation_alarm.slurm",
+      "sha256": "3eb7b1aff8c94b2f6a4144c424d1fc3449aac8f314dd51d4e7207be19385f18d"
+    },
+    {
+      "path": "scripts/export_world_model_s2_lora_comparison.py",
+      "sha256": "792ba5360c95723830657c9f0367fac1c5f05293df98e07bb00f5f99a30f8b4e"
+    },
+    {
+      "path": "scripts/validate_world_model_s2_eval_contract.py",
+      "sha256": "1ae8b0f13981a55aaa4f6cd48e3a8a8c8078f5bf04a4296f846011a663824ebd"
+    }
+  ],
+  "status": "prepared_pending_completed_training_export_and_gpu_evaluation",
+  "previous_evaluation_config": {
+    "path": "config/world_model_s2_120b_test_v4_512n.json",
+    "sha256": "3c56d3e20311de7afedfa190220a1292c9a02f89e5c768743b25eb8aebc12175"
+  },
+  "legacy_generation_validation": {
+    "corpus_manifest": {
+      "path": "data/world_model_v4/corpora/s2_production_v4_8k/manifest.json",
+      "sha256": "ede7c0ffbd84ba5b4c76838c7eb96e8162b68a8fbd984bf20df1491c79250627"
+    },
+    "validation_file": {
+      "path": "data/world_model_v4/corpora/s2_production_v4_8k/validation.jsonl",
+      "sha256": "5bd2d29bdff8e8eca8a59ca775c55e1cd1599561b5ebbb09936a1c67366db96d",
+      "row_count": 25144
+    },
+    "contract_routes": "corpus_manifest.contract_routes",
+    "role": "unchanged_scored_legacy_generation_validation",
+    "preserve_row_order": true,
+    "preserve_public_questions_answers_history_and_cases": true,
+    "new_catalog_generation_scoring": false
+  },
+  "catalog_validation": {
+    "file": {
+      "path": "data/world_model_v4/corpora/s2_production_v5_8k/validation.jsonl",
+      "sha256": "75a124549f4969b5f957b17d72de79ae216f4111909e4387dcce281b90cf856f",
+      "row_count": 22540
+    },
+    "role": "offline_teacher_forced_only",
+    "generation_scoring": false
+  },
+  "validation_alarm": {
+    "panel_manifest": {
+      "path": "data/world_model_v4/diagnostics/s2_v4_validation_alarm/manifest.json",
+      "sha256": "cb226b11d4e12d6551139004e90084f7f37c0d4c9379b8f647abdd13cd39375e"
+    },
+    "panel_id": "26b53b2f1e4a597677506366796170fe8b7068438c920c55f5e1eae24fccfc4c",
+    "rows": 394,
+    "role": "unchanged_diagnostic_generation_alarm",
+    "warnings_stop_training": false,
+    "training_identity_binding": {
+      "path": "data/world_model_v4/diagnostics/s2_v5_validation_alarm_binding/manifest.json",
+      "sha256": "f08c97718c3c3dd267e89c9fd0866aee696f3476882f0f451aa617e6d8293b5b"
+    }
+  },
+  "execution": {
+    "launcher": "world_model_comparison_validation_eval.slurm",
+    "runner": "scripts/run_world_model_comparison_eval.py",
+    "evaluation_matrix": {
+      "path": "config/world_model_s2_model_comparison.json",
+      "sha256": "c6331d7f24aadf3ec92d6f48bcf07b90ee7007f91e8cd328f6dd9740ae6ab666"
+    },
+    "frozen_scoring_config": {
+      "path": "config/world_model_s2_120b_test_v4_512n.json",
+      "sha256": "3c56d3e20311de7afedfa190220a1292c9a02f89e5c768743b25eb8aebc12175"
+    },
+    "native_method_id": "oss120b-plain-base-tokenizer-lora-r32",
+    "evaluation_method_id": "oss120b-s2-lora-r32",
+    "native_checkpoint_binding": "complete_training_exposure_and_final_state",
+    "inference_artifact": "validated_flat_peft_comparison_export",
+    "repository_source_copies_allowed": false,
+    "validation_panel_source": "legacy_generation_validation",
+    "training_validation_panel_source": "catalog_validation",
+    "export_bridge": {
+      "path": "scripts/export_world_model_s2_lora_comparison.py",
+      "sha256": "792ba5360c95723830657c9f0367fac1c5f05293df98e07bb00f5f99a30f8b4e"
+    },
+    "export_bridge_arguments": [
+      "--training-dir",
+      "--output-dir",
+      "--training-config",
+      "--evaluation-config"
+    ]
+  },
+  "retention": {
+    "require_current_export_bound_passing_legacy_s2_validation": true,
+    "gate_profile": {
+      "profile": "structured_95_v1",
+      "minimum_structured_accuracy": 0.95,
+      "require_complete_coverage": true,
+      "require_network_used_false": true
+    },
+    "evaluated_stages": [
+      "s1",
+      "s0"
+    ],
+    "split": "test",
+    "canonical_configs": {
+      "s1": {
+        "path": "config/world_model_s1_120b_32n_test_v10_structured95_512n.json",
+        "sha256": "e0c36a4e4600897155d20a42efafdf3e4a497c583dfab4e551f8ee0b546a33d8"
+      },
+      "s0": {
+        "path": "config/world_model_s0_120b_test_v4_final_512n.json",
+        "sha256": "c891d5ba4c9fb90ca144ba5114239c76ac1098527c3d54127fab8f5f80dac244"
+      }
+    }
+  },
+  "frozen_evaluator_files": {
+    "runtime/world_model/s2_alarm_inference_v3.py": "05fb3804301dc3ecf6c9faf25cfaae91e3cd9184373efb4aafdb9a03e1859b99",
+    "runtime/world_model/s2_validation_alarm_v3.py": "5b9ddb5cde04f3e77ba0012af289d6cd9711fe333494ecd66e0524c5d6408b81",
+    "scripts/build_world_model_s2_eval_bundle.py": "06f589d6cabcd187309577a082977a928892fdd109a4f3a306b152f3d45ef100",
+    "scripts/build_world_model_s2_generation_bundle.py": "0b9862b433f58461fdbbd558ac78ad4f5a58c805e85695a56e948a5719c1b45c",
+    "scripts/evaluate_world_model_s2.py": "8f0b0d90d74e2d16d50f938bd8a0314003cdca884cdac9d0c33e912943940b54",
+    "scripts/run_world_model_s1_exact_generation.py": "20f266a68b0748266847462d5797fb7be8431a00f90a15953b957b83530d2c29",
+    "scripts/run_world_model_s2_exact_generation.py": "4031596939945bc5c723dd6a1e5b4ba6550342830dc371ee6293755391f9a5ff",
+    "scripts/run_world_model_s2_validation_alarm.py": "7dce46adfa51cfad88f0cc834aeaad9275e75c77c69136040fa7e5f1293f561a",
+    "scripts/validate_world_model_s2_eval_contract_v4.py": "0b5ad851d3d6aa107a552bf71a2611b84bf18a4703b1de5b417a52a6dd598821",
+    "scripts/world_model_s1_eval_common.py": "6a02008704b5aaa9616e9d244fff52203332fe0ad8f4bae03dc11701f855a9c8",
+    "world_model_s2_eval.slurm": "e4bbe47db9fea069f153d37fe4a836257150e43f71f581da96b7bda639a04548",
+    "world_model_s2_validation_alarm.slurm": "3eb7b1aff8c94b2f6a4144c424d1fc3449aac8f314dd51d4e7207be19385f18d"
+  }
+}

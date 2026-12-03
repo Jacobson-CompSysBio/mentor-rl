@@ -147,7 +147,8 @@ def frozen_s2_alarm_panel(matrix):
 def load_alarm_panel(matrix, stage=None, *, expected_panel_sha256=None):
     """Load an explicitly frozen alarm or retain the original type selector."""
     stage = stage or matrix.get("stage", "s0")
-    if stage == 's2' and matrix.get('generation_evaluation_config') is not None:
+    lattice = stage == 's2' and matrix.get('lattice_promotion') is not None
+    if stage == 's2' and matrix.get('generation_evaluation_config') is not None and not lattice:
         panel = frozen_s2_alarm_panel(matrix)
         if expected_panel_sha256 is not None and panel.panel_id != expected_panel_sha256:
             raise ValueError('The fixed generation alarm panel changed')
@@ -163,15 +164,17 @@ def load_alarm_panel(matrix, stage=None, *, expected_panel_sha256=None):
         if file_sha256(manifest_path) != baseline["corpus"]["manifest_sha256"]:
             raise ValueError("The alarm's S2 task catalog changed")
         # Metadata only; no training or sealed test records are opened here.
-        expected_types = set(json.loads(manifest_path.read_text())["case_training_rows"])
+        catalog = json.loads(manifest_path.read_text())
+        expected_types = (set(catalog["splits"]["validation"]["case_rows"]) if lattice
+                          else set(catalog["case_training_rows"]))
     panel = select_alarm_panel(source, expected_types=expected_types)
-    expected_count = EXPECTED_TYPES[stage]
+    expected_count = len(expected_types) if lattice else EXPECTED_TYPES[stage]
     if stage == "s1" and matrix.get("stage") == "s1":
         expected_count = EXPECTED_S1_TYPES_BY_CORPUS.get(matrix.get("corpus_version"), expected_count)
     if panel.selection["type_count"] != expected_count:
         raise ValueError("The frozen alarm's expected type coverage changed")
-    if stage == "s2" and panel.selection["unavailable_types"] != ["S2.7.14"]:
-        raise ValueError("Corrected S2 validation's unavailable type changed")
+    if stage == "s2" and panel.selection["unavailable_types"] != ([] if lattice else ["S2.7.14"]):
+        raise ValueError("The S2 validation alarm's unavailable types changed")
     if expected_panel_sha256 is not None and panel.panel_id != expected_panel_sha256:
         raise ValueError("The fixed generation alarm panel changed")
     return panel

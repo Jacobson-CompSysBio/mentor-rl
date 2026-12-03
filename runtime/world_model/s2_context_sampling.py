@@ -20,7 +20,7 @@ REPRESENTATION = "lattice_native_float64_csr"
 class ContextSampler:
     """Sample canonical context IDs uniformly within PEN-network-count strata."""
 
-    def __init__(self, config: dict, root: Path) -> None:
+    def __init__(self, config: dict, root: Path, *, promotion_draws: int | None = None) -> None:
         pin = config["manifest"]
         path = (root / pin["path"]).resolve()
         require(path.is_relative_to(root) and path.name == "manifest.json",
@@ -54,6 +54,11 @@ class ContextSampler:
                 and all(type(n) is int and n > 0 for n in self.draws.values()),
                 "context sampling requires an integer seed and positive train/validation draws")
 
+        if promotion_draws is not None:
+            require(type(promotion_draws) is int and promotion_draws > 0,
+                    "promotion sampling requires a positive draw count")
+            self.draws = {"test": promotion_draws}
+
         releases = defaultdict(set)
         for term in map(json.loads, catalogs["ontology_terms.jsonl"].splitlines()):
             releases[term["ontology"]].add(term["release"])
@@ -74,7 +79,8 @@ class ContextSampler:
 
     def draw(self, split: str, family: str) -> tuple[list[dict], dict]:
         """Return draws and the eligible population in every sampled stratum."""
-        require(split in self.draws, "SFT context sampling accepts train and validation only")
+        require(split in self.draws, "promotion sampling accepts test only" if "test" in self.draws
+                else "SFT context sampling accepts train and validation only")
         eligible = self.lattice.contexts_in(split, within_s2_cap=True)
         cells = defaultdict(list)
         for row in eligible:

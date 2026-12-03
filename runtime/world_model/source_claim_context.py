@@ -36,8 +36,8 @@ def prepare(config, root, *, lattice=None):
     for parent in parents.values():
         view=task_view(parent,parent['view'].layer_order);index=SubgraphIndex(view,index=TaskIndex(parent['native_index'],view))
         parent['groups']={g:gene_group(g,parent['seed']) for g in view.multiplex_nodes|parent['registry'].symbols_by_id.keys()}
-        parent['global_pools']={s:sorted(g for g in view.multiplex_nodes if parent['groups'][g][1]==s) for s in ('train','validation')}
-        parent['outside_pools']={s:sorted(g for g in parent['registry'].symbols_by_id if g not in view.multiplex_nodes and parent['groups'][g][1]==s) for s in ('train','validation')}
+        parent['global_pools']={s:sorted(g for g in view.multiplex_nodes if parent['groups'][g][1]==s) for s in parent.get('source_splits', ('train', 'validation'))}
+        parent['outside_pools']={s:sorted(g for g in parent['registry'].symbols_by_id if g not in view.multiplex_nodes and parent['groups'][g][1]==s) for s in parent.get('source_splits', ('train', 'validation'))}
         parent['context']={'view':view,'index':index,'contract':parent['contract'],'bank':parent['bank'],'registry':parent['registry'],
                            'seed':parent['seed'],'old_view':old_view}
         base=shared.module(parent['number'])

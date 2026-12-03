@@ -69,11 +69,13 @@ class ContextViewTests(unittest.TestCase):
     def test_context_sampling_uses_frozen_split_views_and_pins(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            train, validation = "scPEN:brain:train", "scPEN:brain:validation"
+            train, validation, test = "scPEN:brain:train", "scPEN:brain:validation", "scPEN:brain:test"
             (root / "train.tsv").write_text(f"{G1}\t{G2}\t0.25\n")
             (root / "validation.tsv").write_text(f"{G3}\t{G4}\t0.125\n")
+            (root / "test.tsv").write_text(f"{G1}\t{G4}\t0.5\n")
             flist = root / "input.flist"
-            flist.write_text(f"{root / 'train.tsv'}\t{train}\n{root / 'validation.tsv'}\t{validation}\n")
+            flist.write_text(f"{root / 'train.tsv'}\t{train}\n{root / 'validation.tsv'}\t{validation}\n"
+                             f"{root / 'test.tsv'}\t{test}\n")
             build_store(multiplex_flist=str(flist), out_dir=str(root / "store"))
             lattice = root / "lattice"
             lattice.mkdir()
@@ -87,9 +89,12 @@ class ContextViewTests(unittest.TestCase):
                     {"multiplex_id": context_id, "split": "validation", "graph_version": "validation_version",
                      "pen_layers": [train, validation], "held_out_networks": [validation],
                      "network_count": 2, "within_s2_cap": True},
+                    {"multiplex_id": context_id, "split": "test", "graph_version": "test_version",
+                     "pen_layers": [train, test], "held_out_networks": [test],
+                     "network_count": 2, "within_s2_cap": True},
                 ],
                 "networks.jsonl": [{"layer_name": layer, "split": split}
-                                   for layer, split in ((train, "train"), (validation, "validation"))],
+                                   for layer, split in ((train, "train"), (validation, "validation"), (test, "test"))],
                 "ontology_terms.jsonl": [{"ontology": "UBERON", "release": "example_release"}],
             }
             hashes = {}
@@ -118,6 +123,11 @@ class ContextViewTests(unittest.TestCase):
             self.assertEqual(sampler.ontology_versions, {"UBERON": ["example_release"]})
             with self.assertRaisesRegex(ValueError, "train and validation only"):
                 sampler.draw("test", "S2.1")
+            promotion = ContextSampler(config, root, promotion_draws=1)
+            test_draws, _ = promotion.draw("test", "S2.1")
+            self.assertEqual(promotion.view(test_draws[0]).layer_order, (train, test))
+            with self.assertRaisesRegex(ValueError, "accepts test only"):
+                promotion.draw("train", "S2.1")
             with (lattice / "contexts.jsonl").open("a") as stream:
                 stream.write("\n")
             with self.assertRaisesRegex(ValueError, "catalog does not match its pin"):

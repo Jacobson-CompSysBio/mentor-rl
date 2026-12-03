@@ -81,7 +81,7 @@ def context_for(parent, case, layer):
 
 def _coordinate(parent, layer, pair, probability, config):
     group, split = _pair_group(pair, config['split_policy']['seed'])
-    if split not in ('train', 'validation'): return None
+    if split not in parent.get('source_splits', ('train', 'validation')): return None
     key = fingerprint([parent['domain'], layer, sorted(pair)])
     return key, {'split': split, 'domain': parent['domain'], 'layer_id': layer,
         'gene_ids': list(pair), 'unit': key, 'split_unit': group,
@@ -93,7 +93,8 @@ def _pair_frames(kind, parent, foundation, config):
     """Draw proposal paths before assigning same-pair tasks to fixed splits."""
     if kind in parent['claim_frames']: return parent['claim_frames'][kind]
     view, native = parent['view'], parent['native_index']
-    frames = {'train': {}, 'validation': {}}; cells = []; rejected = Counter()
+    frames = {split: {} for split in parent.get('source_splits', ('train', 'validation'))}
+    cells = []; rejected = Counter()
     missing = sorted(parent['registry'].symbols_by_id.keys()-view.multiplex_nodes)
     for layer in view.layer_order:
         graph = view.layers[layer]; side = 'out' if graph.directed else 'undirected'
@@ -139,7 +140,8 @@ def _native_controls(case, parent, config):
     cache_key='control:'+case
     if cache_key in parent['claim_frames']:return parent['claim_frames'][cache_key]
     number=int(case.split('.')[-1]);view=parent['view'];native=parent['native_index']
-    family=MultiplexRuntime(view); frames={'train':{},'validation':{}};counts=Counter()
+    family=MultiplexRuntime(view); counts=Counter()
+    frames = {split: {} for split in parent.get('source_splits', ('train', 'validation'))}
     candidates=[]
     if number in (16,17):
         wanted='bulk_pen' if number==16 else 'scpen'

@@ -365,6 +365,26 @@ def generation_config(matrix, stage):
     config = _read_pinned_json(path, reference["sha256"])
     previous = config["previous_evaluation_config"]
     frozen = _read_pinned_json(ROOT / previous["path"], previous["sha256"])
+    if matrix.get("lattice_promotion") is not None:
+        binding = matrix["lattice_promotion"]
+        if config.get("lattice_promotion") != binding:
+            raise ValueError("The generated S2 configuration names a different lattice promotion panel")
+        panel_path = ROOT / binding["path"]
+        panel = _read_pinned_json(panel_path, binding["sha256"])
+        details = panel["test"]
+        active = config["test_panel"]
+        if (active["evaluator_manifest_sha256"] != binding["sha256"]
+                or ROOT / active["evaluator_root"] / active["evaluator_manifest"] != panel_path
+                or active["test_panel_id"] != details["test_panel_id"]
+                or active["row_count"] != details["row_count"]
+                or active["questions_sha256"] != details["questions_sha256"]
+                or active["answer_key_sha256"] != details["answer_key_sha256"]
+                or config["gate"]["minimum_structured_accuracy"] != panel["scoring"]["minimum_structured_accuracy"]):
+            raise ValueError("The lattice promotion panel or threshold changed")
+        for field in ("evaluation_contract", "model", "generation", "gate", "tracking"):
+            if config.get(field) != frozen.get(field):
+                raise ValueError("The lattice promotion recipe changed evaluation " + field)
+        return path, config, None
     for field in ("evaluation_contract", "model", "test_panel", "generation", "gate", "tracking"):
         if config.get(field) != frozen.get(field):
             raise ValueError("Frozen generation configuration changed: " + field)
@@ -549,10 +569,14 @@ def load_panel(matrix, evaluated_stage, split, *, validation_report=None, export
                 pin = {"validation_sha256": data_pin["sha256"], "validation_rows": data_pin["row_count"]}
             else:
                 pin = baseline["corpus"]
-                manifest_path, manifest_sha = ROOT / pin["validation_manifest"], pin["validation_manifest_sha256"]
+                if stage_matrix.get("lattice_promotion") is not None:
+                    manifest_path, manifest_sha = ROOT / pin["root"] / "manifest.json", pin["manifest_sha256"]
+                    validation_path = manifest_path.parent / pin["validation_file"]
+                else:
+                    manifest_path, manifest_sha = ROOT / pin["validation_manifest"], pin["validation_manifest_sha256"]
+                    validation_path = ROOT / pin["validation_file"]
                 manifest = _read_pinned_json(manifest_path, manifest_sha)
                 routes = corpus_context(stage_matrix, baseline)["contract_routes"]
-                validation_path = ROOT / pin["validation_file"]
             # Stream projection: do not retain all complete training-style traces.
             questions, answers, digest = {}, {}, hashlib.sha256()
             with validation_path.open("rb") as stream:

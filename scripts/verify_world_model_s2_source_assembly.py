@@ -671,6 +671,117 @@ def verify(config_path, output_report, workers=4):
     return report
 
 
+def verify_lattice_release(config_path, output_report, workers):
+    """Verify the published lattice bytes, source identities and training masks."""
+    from runtime.world_model.s2_production_replay import adapt_replay_row
+    from scripts.assemble_world_model_s2_source_corpus import behavior, scoped_source_unit
+
+    config = json.loads(config_path.read_text())
+    root = ROOT / config['output']
+    pins = Pins()
+    manifest = json.loads((root / 'manifest.json').read_text())
+    require(manifest['build_id'] == fingerprint({k: v for k, v in manifest.items() if k != 'build_id'}),
+            'production manifest build ID changed')
+    pins.check(manifest['config'])
+    pinned_sources = {pin['path']: pins.check(pin) for pin in manifest['input_pins']}
+    for pin in manifest['implementation'].values():
+        pins.check(pin)
+    evaluator = pins.json(manifest['promotion_evaluator'])
+    require(evaluator['test']['test_panel_id'] == manifest['panel_id'], 'promotion identity differs')
+    reservations = pins.json(evaluator['identity_reservations'])
+    identities = {name: set(values) for name, values in reservations['reserved_values'].items()}
+    expected_cases = set(evaluator['test']['case_counts'])
+    sources, protected, samples, splits = defaultdict(dict), set(), {}, {}
+    seen = {name: set() for name in identities}
+    for split in ('validation', 'train'):
+        name = f'{split}.jsonl'
+        rows = pins.check({'path': str((root / name).relative_to(ROOT)), **manifest['files'][name]})
+        name = f'{split}_row_receipts.jsonl'
+        receipts = pins.check({'path': str((root / name).relative_to(ROOT)), **manifest['files'][name]})
+        stage_rows, case_rows = Counter(), Counter()
+        maximum = 0
+        with rows.open('rb') as data, receipts.open('rb') as evidence:
+            for raw in data:
+                receipt = json.loads(evidence.readline())
+                row = json.loads(raw)
+                meta = row['metadata']
+                stage = meta.get('source_stage', 'S2')
+                trace = model_trace_sha256(row)
+                require(receipt['raw_sha256'] == sha(raw) and receipt['row_id'] == row['row_id']
+                        and receipt['model_trace_sha256'] == trace
+                        and 0 < receipt['assistant_tokens'] <= receipt['training_tokens'] <= manifest['max_length'],
+                        'saved trace / token receipt changed')
+                source_file, source_line = receipt['source_file'], receipt['source_line']
+                require(source_file in pinned_sources and source_line not in sources[source_file],
+                        'source receipt repeats a line or names an unpinned source')
+                sources[source_file][source_line] = (stage, receipt['raw_sha256'])
+                unit = None
+                if stage == 'S2':
+                    lattice = meta['lattice_context']
+                    require(meta['source_domain'] == 'lattice' and meta['split'] == lattice['split'] == split
+                            and lattice['graph_version'] == meta['graph_version'], 'row escaped its lattice split')
+                    unit = scoped_source_unit(meta, {'lattice': {**lattice, 'representation': meta['source_representation']}})
+                    if receipt['cohort'] == 'protected':
+                        protected.add(behavior(row))
+                    case_rows[meta['catalog_case_id']] += 1
+                values = {'row_id': row['row_id'], 'trace': trace, 'split_unit': meta['split_unit'], 'source_unit': unit}
+                require(all(value not in identities[key] for key, value in values.items()),
+                        'training or validation overlaps a later split')
+                if split == 'validation':
+                    for key, value in values.items():
+                        if value is not None:
+                            seen[key].add(value)
+                flat = flatten_row(row, expected_split=split, contract_routes=manifest['contract_routes'])
+                require(json.loads(flat['trace_json']) == row, 'flattening changed saved supervision')
+                key = (split, receipt['cohort'], meta.get('catalog_case_id', meta.get('source_trace')),
+                       meta.get('tool_contract_version'))
+                samples.setdefault(key, (key, row, receipt))
+                stage_rows[stage] += 1
+                maximum = max(maximum, receipt['training_tokens'])
+            require(not evidence.readline(), 'extra row receipt')
+        require(set(case_rows) == expected_cases and dict(stage_rows) == manifest['splits'][split]['stage_rows']
+                and sum(stage_rows.values()) == manifest['files'][f'{split}.jsonl']['row_count']
+                and maximum == manifest['max_tokens'][split], 'saved coverage or budgets differ')
+        splits[split] = {'rows': sum(stage_rows.values()), 'stage_rows': dict(stage_rows),
+                         'retained_cases': len(case_rows), 'max_tokens': maximum}
+        for key in identities:
+            identities[key].update(seen[key])
+
+    for filename, selected in sources.items():
+        outstanding = set(selected)
+        with pinned_sources[filename].open('rb') as stream:
+            for line, raw in enumerate(stream, 1):
+                if line in selected:
+                    stage, digest = selected[line]
+                    if stage != 'S2':
+                        raw = (compact(adapt_replay_row(json.loads(raw), stage)) + '\n').encode()
+                    require(sha(raw) == digest, 'saved payload differs from its pinned source bytes')
+                    outstanding.remove(line)
+        require(not outstanding, 'saved source line is out of range')
+    require(len(protected) == manifest['protected_behavior_replay']['historical_behaviors'],
+            'protected behavior was lost')
+    verify_mixture(splits['train']['stage_rows'], config['training_mix'])
+    with multiprocessing.get_context('fork').Pool(
+            workers, initializer=init_tokens, initargs=(manifest['tokenizer'], manifest['contract_routes'])) as pool:
+        for _ in pool.imap_unordered(token_sample, samples.values(), chunksize=4):
+            pass
+    pins.recheck()
+    verdict = {'schema_version': 'mentor-rl-s2-lattice-release-verification-v1',
+               'build_id': manifest['build_id'], 'verified': True, 'splits': splits,
+               'test_panel_id': manifest['panel_id'], 'test_rows': evaluator['test']['row_count'],
+               'protected_behaviors': len(protected), 'annotated_trainer_samples': len(samples),
+               'test_bodies_decoded': False}
+    output_report.parent.mkdir(parents=True, exist_ok=True)
+    encoded = json.dumps(verdict, indent=2) + '\n'
+    if output_report.exists():
+        require(output_report.read_text() == encoded, 'immutable verification report changed')
+    else:
+        with output_report.open('x') as stream:
+            stream.write(encoded)
+    print(compact(verdict), flush=True)
+    return verdict
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, required=True)
@@ -680,7 +791,10 @@ def main():
     require(args.workers > 0, 'workers must be positive')
     config = args.config if args.config.is_absolute() else ROOT / args.config
     report = args.output_report if args.output_report.is_absolute() else ROOT / args.output_report
-    verify(config, report, args.workers)
+    if json.loads(config.read_text())['schema_version'] == 'mentor-rl-s2-lattice-production-config-v1':
+        verify_lattice_release(config, report, args.workers)
+    else:
+        verify(config, report, args.workers)
 
 
 if __name__ == '__main__':

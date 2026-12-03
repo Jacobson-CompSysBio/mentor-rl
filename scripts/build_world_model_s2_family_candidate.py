@@ -81,14 +81,16 @@ def _render(job):
     raise AssertionError('no candidate or source row rendered')
 
 
-def build(config_path, workers, *, family=None):
+def build(config_path, workers, *, family=None, promotion_config=None):
     global _renderer, _context, _bundle, _cache, _tokenizer
     require(workers > 0, 'worker count must be positive')
     config_path = checked_path(config_path)
     config = json.loads(config_path.read_text())
     if config['schema_version'] == 'mentor-rl-s2-lattice-candidate-config-v1':
         from runtime.world_model.s2_lattice_corpus import build_candidates
-        return build_candidates(config_path, workers, ROOT, only_family=family)
+        promotion = checked_path(promotion_config) if promotion_config else None
+        return build_candidates(config_path, workers, ROOT, only_family=family, promotion_path=promotion)
+    require(promotion_config is None, '--promotion-config requires a multi-family lattice config')
     require(family is None, '--family is supported by the multi-family lattice config')
     require(config['schema_version'] == 'mentor-rl-s2-family-candidate-config-v1', 'unsupported candidate config')
     if 'context_lattice' in config:
@@ -240,13 +242,14 @@ if __name__ == '__main__':
     parser.add_argument('--config', required=True)
     parser.add_argument('--workers', type=int, default=8)
     parser.add_argument('--family', help='Build one family from a multi-family lattice config')
+    parser.add_argument('--promotion-config', help='Production recipe for a separate sealed test build')
     args = parser.parse_args()
-    report = build(args.config, args.workers, family=args.family)
+    report = build(args.config, args.workers, family=args.family, promotion_config=args.promotion_config)
     if 'build_id' in report:
         report = {'build_id': report['build_id'], 'splits': {
             key: {'rows': value['rows'], 'replacements': value['replacements']} for key, value in report['splits'].items()}}
     else:
         report = {family: {'build_id': item['build_id'], 'rows': {
-            split: item[split]['rows'] for split in ('train', 'validation')}}
+            split: item[split]['rows'] for split in item if split != 'build_id'}}
             for family, item in report.items()}
     print(json.dumps(report))

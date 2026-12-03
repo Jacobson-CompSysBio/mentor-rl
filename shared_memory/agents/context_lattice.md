@@ -101,3 +101,18 @@ Traces teach a ReAct decision from the visible prefix. They check scope and the 
 The source receipt records 12,746 fresh training traces and 8,340 fresh validation traces, each split covering all 379 cases. All 8,340 validation gold traces were accepted by the scorer. The independent lattice audit checked 4,951 CSR edges, and the generation checks enforced split separation and the four-call limit. These results verify corpus construction. A trained checkpoint needs a separate evaluation for the 95% gate.
 
 The proposed production mix is 80% S2, 15% S1 v11, and 5% S0. The historical protected replay has 13,630 rows with old graph coordinates. Five belong to the excluded S2.8.15 case. The other 13,625 are historical examples of behaviors for lattice-grounded replay. Production assembly and the independently frozen unseen-network promotion panel are pending. The historical test remains sealed for comparison. The v6 candidate and its pinned inputs are recorded in `config/corpora/s2_v6_lattice_receipt.json`.
+
+### S2 v6 production build
+
+The production recipe is `config/corpora/s2_v6_assembly.json`. It uses the verified S2 source manifests, the length-gated S1 v11 train split, and the S0 train split. Selection keeps the 80% S2, 15% S1, and 5% S0 mix. Within S2, the ordinary cohort stays larger than the combined contrast and failure cohorts in each family.
+
+The protected cohort retains one lattice-backed representative for each of 107 distinct behaviors from the 13,625 retained historical rows. The behavior identity covers case, final status and continuation, observed failure statuses, and cursor use. Current native evidence determines the tool acquisition sequence. Additional distinct traces remain eligible through the normal training selection.
+
+The promotion build samples separately from the frozen test network views. It freezes public questions, private answer keys, and an identity-only reservation file before SFT assembly. The assembly checks those reservations without decoding test bodies. The source corpus and historical result panels remain available for reproducibility. The 95% structured rollout gate is configured on the new test panel.
+
+Build and verify with the existing entry points from the repository root.
+
+1. Run `python scripts/build_world_model_s2_family_candidate.py --config config/corpora/s2_v6_lattice.json --promotion-config config/corpora/s2_v6_assembly.json`. Use `--family` to rebuild one family.
+2. Run `python scripts/assemble_world_model_s2_source_corpus.py --config config/corpora/s2_v6_assembly.json --freeze-promotion`, then run the same command without `--freeze-promotion`.
+3. Run `python scripts/verify_world_model_s2_source_assembly.py --config config/corpora/s2_v6_assembly.json --output-report data/world_model_v4/diagnostics/s2_v6_lattice_candidates/production_verification.json`.
+4. Prepare the comparison recipe with `python scripts/assemble_world_model_s2_source_corpus.py --config config/corpora/s2_v6_assembly.json --prepare-comparison config/world_model_s2_model_comparison_v5.json --parent-comparison config/world_model_s1_model_comparison_v11.json`. The pinned comparison matrix and evaluator are emitted under the corpus handoff directory. The shared comparison trainer requires same-mode exports from the pinned S1 recipe with a passing structured validation report.

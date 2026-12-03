@@ -104,6 +104,8 @@ def _context_work(job):
         [config['sampling']['seed'], sample['multiplex_id'], sample['graph_version']])[:16], 16)}}
     split = sample['split']
     parent = _sampler.parent(sample)
+    if split == 'test':
+        parent['source_splits'] = ('test',)
     if family in ('S2.12', 'S2.13'):
         parent['alternate_view'] = _sampler.view(alternate)
         parent['receipt']['lattice_context']['alternate_context'] = {
@@ -234,7 +236,8 @@ def _publish_family(results, population, config_path, output, expected):
                              'maximum_serialized_tokens': maximum, 'context_population': population[split],
                              'selection_rejections': dict(rejections), 'react_outcomes': dict(actions)}
             write_json(staging / f'{split}_context_sampling.json', [report for _, report in cohort])
-        require(not split_units['train'] & split_units['validation'], f'{output.name}: source split units overlap')
+        if 'test' not in split_units:
+            require(not split_units['train'] & split_units['validation'], f'{output.name}: source split units overlap')
         require(artifact(config_path) == _config_pin, 'lattice recipe changed during the build')
         manifest = {'schema_version': 'mentor-rl-s2-lattice-family-v1', 'family': output.name,
                     'config': {'path': str(config_path.relative_to(_root)), **_config_pin},
@@ -242,6 +245,9 @@ def _publish_family(results, population, config_path, output, expected):
                     'implementation': _code_pins[output.name],
                     'splits': splits, 'complete_case_coverage': all(not item['uncovered_cases'] for item in splits.values()),
                     'files': {path.name: artifact(path) for path in sorted(staging.iterdir())}}
+        if _promotion_pin:
+            pinned(_promotion_pin, _root)
+            manifest['promotion_recipe'] = _promotion_pin
         if _base_config_pin:
             pinned(_base_config_pin, _root)
             manifest['base_config'] = _base_config_pin
@@ -288,22 +294,37 @@ def retained_cases(bundle, exclusions):
     return families
 
 
-def build_candidates(config_path, workers, root, *, only_family=None):
+def build_candidates(config_path, workers, root, *, only_family=None, promotion_path=None):
     global _root, _families, _sampler, _registry, _bundle, _baseline, _tokenizer
-    global _recipe_pins, _lattice_pin, _config_pin, _code_pins, _base_config_pin, _excluded_cases
+    global _recipe_pins, _lattice_pin, _config_pin, _code_pins, _base_config_pin, _excluded_cases, _promotion_pin
 
     require(workers > 0, 'worker count must be positive')
     _root = root
     _config_pin = artifact(config_path)
     config = load_candidate_config(config_path, root)
     _base_config_pin = config.get('base_config')
+    _promotion_pin = None
+    splits = ('train', 'validation')
+    promotion = {}
+    if promotion_path is not None:
+        _promotion_pin = {'path': str(promotion_path.relative_to(root)), **artifact(promotion_path)}
+        release = json.loads(promotion_path.read_text())
+        require(release['schema_version'] == 'mentor-rl-s2-lattice-production-config-v1'
+                and pinned(release['candidate'], root) == config_path.resolve(),
+                'promotion recipe must identify this lattice candidate')
+        promotion = release['promotion']
+        splits = ('test',)
+        config['output'] = promotion['source_output']
+        config['context_lattice']['seed'] = promotion['seed']
+        config['sampling']['rows_per_case'] = {'test': promotion['rows_per_case_per_context']}
     _recipe_pins = config['family_recipes']
     family_ids = sorted(_recipe_pins, key=lambda family: int(family.split('.')[1]))
     require(family_ids == [f'S2.{n}' for n in range(1, 14)], 'lattice recipe must cover all S2 families')
     require(only_family is None or only_family in family_ids, 'unknown S2 family')
     family_ids = [only_family] if only_family else family_ids
     _lattice_pin = config['context_lattice']['manifest']
-    _sampler = ContextSampler(config['context_lattice'], root)
+    _sampler = ContextSampler(config['context_lattice'], root,
+                              promotion_draws=promotion.get('contexts_per_stratum'))
     _registry = load_registry_context(config['registry_index'])
     _bundle = load_case_specs(pinned(config['case_specs'], root), verify_inputs=False)
     _excluded_cases = config.get('excluded_cases', {})
@@ -313,7 +334,10 @@ def build_candidates(config_path, workers, root, *, only_family=None):
     _tokenizer = load_tokenizer(_baseline['tokenizer'])
     output = (root / config['output']).resolve()
     require(output.is_relative_to(root), 'lattice output escapes the repository')
-    output.mkdir(parents=True, exist_ok=True)
+    if promotion:
+        require(output.is_relative_to(root / 'data/world_model_v4/eval'),
+                'promotion traces must be built in the protected evaluator tree')
+    output.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     jobs, populations, _families = [], {}, {}
     for family in family_ids:
@@ -325,7 +349,7 @@ def build_candidates(config_path, workers, root, *, only_family=None):
         cases = eligible_by_family[family]
         _families[family] = recipe, cases, _templates(recipe, cases, root)
         populations[family] = {}
-        for split in ('train', 'validation'):
+        for split in splits:
             samples, population = _sampler.draw(split, family)
             populations[family][split] = population
             for i, sample in enumerate(samples):
@@ -349,7 +373,7 @@ def build_candidates(config_path, workers, root, *, only_family=None):
     with ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context('fork')) as pool:
         results = {}
         for family, split, rows, report in pool.map(_context_work, jobs):
-            cohort = results.setdefault(family, {'train': [], 'validation': []})
+            cohort = results.setdefault(family, {name: [] for name in splits})
             cohort[split].append((rows, report))
             expected_contexts = sum(stratum['sampled_contexts'] for pop in populations[family].values()
                                     for stratum in pop['strata'])

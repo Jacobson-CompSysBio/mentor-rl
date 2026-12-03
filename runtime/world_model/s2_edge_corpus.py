@@ -137,6 +137,8 @@ def source_frames(predicate, foundation, contexts, config, *, requested_split=No
     parent = contexts[domain]; view, index = parent['view'], parent['native_index']
     registry_outside = sorted(parent['registry'].symbols_by_id.keys() - view.multiplex_nodes)
     frames = {'train': {}, 'validation': {}}
+    if domain == 'lattice' and requested_split == 'test':
+        frames = {'test': {}}
     rejected, cells = Counter(), []
     family = 'oneway' if predicate in ('dpos', 'dreverse') else predicate
     for layer in view.layer_order:
@@ -201,7 +203,7 @@ def source_frames(predicate, foundation, contexts, config, *, requested_split=No
                     rejected['omission requires nontrivial native list'] += 1; continue
                 pair = [second, first] if predicate in ('dreverse', 'reciprocal_reverse') else [first, second]
                 unit, split = _pair_group(pair, config['split_policy']['seed'])
-                if split == 'test':
+                if split == 'test' and 'test' not in frames:
                     rejected['sealed source-pair pool'] += 1; continue
                 if requested_split is not None and split != requested_split:
                     rejected['pair assigned to a different split'] += 1; continue
