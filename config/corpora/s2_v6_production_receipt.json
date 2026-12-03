@@ -1,0 +1,78 @@
+{
+  "schema_version": "mentor-rl-s2-lattice-production-receipt-v1",
+  "production_id": "s2_production_v6_8k",
+  "build_id": "eb4010c957b7f049c3d29f20f11df083e3760746234918594184efd2f9a36d73",
+  "recipe": {
+    "path": "config/corpora/s2_v6_assembly.json",
+    "sha256": "edd824090b56cb8b7cbf38c0c4da7522181d6494c9aee0dd83cf3034bad9505d"
+  },
+  "corpus_manifest": {
+    "path": "data/world_model_v4/corpora/s2_production_v6_8k/manifest.json",
+    "sha256": "605151798467351e57cc1de133625d7e2e0dc66e4804458fb839663733712ca4"
+  },
+  "verification": {
+    "path": "data/world_model_v4/diagnostics/s2_v6_lattice_candidates/production_verification.json",
+    "sha256": "679b2e18352d0d6c82e8cfa1d75795022e7f37d4620972fae9082c49782d2908"
+  },
+  "comparison_config": {
+    "path": "data/world_model_v4/corpora/s2_production_v6_8k_handoff/comparison.json",
+    "sha256": "c24e0e81661e3df1a8a8c2d6dd8b74f5253f7f7aaf5789b6306cfe93a08cb9b6"
+  },
+  "splits": {
+    "validation": {
+      "rows": 8340,
+      "stage_rows": {
+        "S2": 8340
+      },
+      "retained_cases": 379,
+      "max_tokens": 8182
+    },
+    "train": {
+      "rows": 15920,
+      "stage_rows": {
+        "S1": 2388,
+        "S0": 796,
+        "S2": 12736
+      },
+      "retained_cases": 379,
+      "max_tokens": 8167
+    }
+  },
+  "counts_by_stage": {
+    "S1": 2388,
+    "S0": 796,
+    "S2": 12736
+  },
+  "protected_behavior_replay": {
+    "historical_rows": 13625,
+    "historical_behaviors": 107,
+    "lattice_representatives": 107,
+    "definition": "Case, final status and decision, observed failure statuses, and cursor use"
+  },
+  "promotion": {
+    "evaluator_manifest": {
+      "path": "data/world_model_v4/eval/s2_production_v6_8k/manifest.json",
+      "sha256": "3a56355a5d7f22ad9cad6ba75921f999df192d1e6039698ed055599c3c92f492"
+    },
+    "test_panel_id": "300626ac2b7cc352dbecd5c93b76aefcca9a27a90af78834e459f893db76d159",
+    "rows": 24965,
+    "retained_cases": 379,
+    "families": 13,
+    "heldout_networks": 36,
+    "eligible_heldout_networks": 36,
+    "gold_structured_passes": 24965,
+    "structured_accuracy_minimum": 0.95
+  },
+  "launch": {
+    "methods": [
+      "oss120b-s2-lora-r32",
+      "oss120b-s2-full"
+    ],
+    "qualified_parent_recipe": {
+      "path": "config/world_model_s1_model_comparison_v11.json",
+      "sha256": "04a11edf58870d2dddbe7eefae7ea97dd387f6293ef9018af38d3c683a435b9c"
+    },
+    "jobs_submitted": false,
+    "model_promotion_gate_evaluated": false
+  }
+}

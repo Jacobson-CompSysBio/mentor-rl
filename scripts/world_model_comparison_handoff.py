@@ -194,7 +194,8 @@ def create_gate_override(parent_dir: Path, report_path: Path, output_path: Path,
     return receipt
 
 
-def _validate_gate(path: Path, export: dict, export_sha256: str) -> dict:
+def _validate_gate(path: Path, export: dict, export_sha256: str, *,
+                   expected_evaluator_sha256: str | None = None) -> dict:
     path = Path(path).resolve()
     report = json.loads(path.read_text())
     source = path
@@ -213,6 +214,9 @@ def _validate_gate(path: Path, export: dict, export_sha256: str) -> dict:
                                          for key in ("approved_by", "approved_on", "reason")):
                 raise ValueError("Gate override lacks its checks or approval")
     metrics = _validation_metrics(source, export, export_sha256, overridden_checks=overridden)
+    if (expected_evaluator_sha256 is not None
+            and (overridden or metrics["evaluator_manifest_sha256"] != expected_evaluator_sha256)):
+        raise ValueError("The parent must pass validation on the pinned S1 evaluator")
     result = {"path": str(path), "sha256": file_sha256(path),
               "source_report_sha256": file_sha256(source), "gate": metrics["gate"]}
     if overridden:
@@ -242,6 +246,7 @@ def validate_parent_export(parent_dir: Path, matrix: dict, arm: dict, *,
                           "lora": arm.get("lora")}.items():
         if key not in export or export[key] != expected:
             raise ValueError(f"Parent export {key} differs from this curriculum arm")
+    parent_evaluator = None
     if matrix.get("lattice_promotion") is not None:
         recipe = matrix["qualified_parent_recipe"]
         path = ROOT / recipe["path"]
@@ -250,10 +255,12 @@ def validate_parent_export(parent_dir: Path, matrix: dict, arm: dict, *,
             raise ValueError("The parent export was not trained with the pinned S1 recipe")
         parent_matrix = json.loads(path.read_text())
         baseline = ROOT / parent_matrix["baseline_config"]
-        if (file_sha256(baseline) != parent_matrix["baseline_config_sha256"]
-                or json.loads(baseline.read_text())["corpus"]["manifest_sha256"]
-                    != matrix["parent_corpus_manifest_sha256"]):
+        if file_sha256(baseline) != parent_matrix["baseline_config_sha256"]:
+            raise ValueError("The pinned S1 training configuration changed")
+        parent_corpus = json.loads(baseline.read_text())["corpus"]
+        if parent_corpus["manifest_sha256"] != matrix["parent_corpus_manifest_sha256"]:
             raise ValueError("The parent S1 training corpus differs from the replay release")
+        parent_evaluator = parent_corpus["evaluator_manifest_sha256"]
     tiny = export.get("tiny_model")
     if type(tiny) is not bool or (tiny and not allow_tiny):
         raise ValueError("Tiny or unidentified exports cannot initialize production")
@@ -299,9 +306,8 @@ def validate_parent_export(parent_dir: Path, matrix: dict, arm: dict, *,
             raise ValueError("A passing structured parent validation report is required")
         validation = {"skipped_for_tiny_test": True}
     else:
-        validation = _validate_gate(parent_validation_report, export, digest)
-        if matrix.get("lattice_promotion") is not None and "gate_override" in validation:
-            raise ValueError("Lattice training requires a passing S1 validation gate")
+        validation = _validate_gate(parent_validation_report, export, digest,
+                                    expected_evaluator_sha256=parent_evaluator)
     return {"parent_export": str(parent_dir), "parent_export_sha256": digest,
             "stage": export["stage"], "model": export["model"], "mode": export["mode"],
             "method_id": export["method_id"], "run_id": export["run_id"],
