@@ -41,7 +41,13 @@ def _write_record(destination: BinaryIO, digest: Any, value: Mapping[str, Any]) 
 
 
 def _validate_question(row: Any, routes: Mapping[str, Any]) -> dict[str, Any]:
-    """Return one safe public S2 question bound to its family route."""
+    """Return one safe public S2 question bound to one of its family's routes.
+
+    A family maps to one route, or to a list of exact routes when it keeps
+    several historical and current contracts (the v6 promotion panel does). The
+    row must match one of them exactly, as in
+    runtime/world_model/s2_production_adapter.py.
+    """
     if not isinstance(row, Mapping) or set(row) != {"row_id", "messages", "tools", "metadata"}:
         raise S2GenerationBundleError("an S2 question has an unsafe field set")
     row_id, messages, tools, metadata = (row.get(key) for key in ("row_id", "messages", "tools", "metadata"))
@@ -56,13 +62,16 @@ def _validate_question(row: Any, routes: Mapping[str, Any]) -> dict[str, Any]:
             or set(metadata) != set(PUBLIC_METADATA_KEYS) or metadata.get("split") != "test"):
         raise S2GenerationBundleError(f"{row_id} has an unsafe public prompt")
     family = metadata.get("question_family")
-    route = routes.get(family) if isinstance(family, str) else None
-    if not isinstance(route, Mapping):
+    family_routes = routes.get(family) if isinstance(family, str) else None
+    if isinstance(family_routes, Mapping):
+        family_routes = [family_routes]
+    if (not isinstance(family_routes, list) or not family_routes
+            or any(not isinstance(route, Mapping) for route in family_routes)):
         raise S2GenerationBundleError(f"{row_id} has no contract route")
     prompt_sha256 = hashlib.sha256(str(messages[0].get("content", "")).encode()).hexdigest()
-    if (metadata.get("tool_contract_version") != route.get("contract_version")
-            or prompt_sha256 != route.get("system_prompt_sha256")
-            or tools_sha256(tools) != route.get("tools_sha256")):
+    identity = (metadata.get("tool_contract_version"), prompt_sha256, tools_sha256(tools))
+    if identity not in {(route.get("contract_version"), route.get("system_prompt_sha256"), route.get("tools_sha256"))
+                        for route in family_routes}:
         raise S2GenerationBundleError(f"{row_id} differs from its family route")
     return {str(key): value for key, value in row.items()}
 
