@@ -42,8 +42,24 @@ export MASTER_ADDR
 MASTER_ADDR="$(scontrol show hostnames "${SLURM_JOB_NODELIST}" | head -n 1)"
 export MASTER_PORT="$((20000 + SLURM_JOB_ID % 20000))"
 ulimit -c 0
-exec "${COMPARISON_PYTHON}" scripts/world_model_comparison_runtime.py -- \
+# If the trainer cannot reach W&B when it starts, it trains on an offline W&B
+# run instead of exiting (scripts/wandb_offline_fallback/sitecustomize.py), and
+# the saved metrics are published after the training step below. A W&B that
+# answers but is slow gets 10 minutes to start the run instead of the default 90 s.
+export WANDB_OFFLINE_FALLBACK="${WANDB_OFFLINE_FALLBACK:-1}"
+export WANDB_INIT_TIMEOUT="${WANDB_INIT_TIMEOUT:-600}"
+export PYTHONPATH="${SLURM_SUBMIT_DIR}/scripts/wandb_offline_fallback${PYTHONPATH:+:${PYTHONPATH}}"
+status=0
+"${COMPARISON_PYTHON}" scripts/world_model_comparison_runtime.py -- \
   "${COMPARISON_PYTHON}" scripts/world_model_comparison_pipeline.py \
   --plan "${COMPARISON_PLAN:?}" --arm "${COMPARISON_ARM:?}" \
   --expected-plan-sha256 "${COMPARISON_PLAN_SHA256:?}" \
-  --stage "${COMPARISON_STAGE:?}" --action "${COMPARISON_ACTION:?}"
+  --stage "${COMPARISON_STAGE:?}" --action "${COMPARISON_ACTION:?}" || status=$?
+if [[ "${COMPARISON_ACTION}" == train ]]; then
+  training_dir="$("${COMPARISON_PYTHON}" -c 'import json, sys; plan = json.load(open(sys.argv[1])); print("/".join([plan["output_root"], *sys.argv[2:], "training"]))' \
+    "${COMPARISON_PLAN}" "${COMPARISON_ARM}" "${COMPARISON_STAGE}")"
+  timeout --kill-after=60 "${OFFLINE_SYNC_TIMEOUT:-900}" \
+    "${COMPARISON_PYTHON}" scripts/sync_offline_training_metrics.py --training-dir "${training_dir}" \
+    || echo "Offline W&B sync failed; rerun scripts/sync_offline_training_metrics.py --training-dir ${training_dir}" >&2
+fi
+exit "${status}"
