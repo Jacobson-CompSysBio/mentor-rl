@@ -25,3 +25,5 @@ tea_debug.log
 /core
 /site/
 /site_data/
+# Run outputs. Files already tracked here stay tracked; add new ones with `git add -f`.
+/diagnostics/

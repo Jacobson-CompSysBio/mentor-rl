@@ -1083,3 +1083,202 @@ the panel resumed as one 184-node job, 6040867, keeping 6,676 rows. Its
 replica 37 hung at GPU init on frontier04979 ("Failed to initialize RSMI
 device mutex"). That step was cancelled cleanly at 14:03 ET and shard 37 reruns
 as 1-node passes 6041294 -> 6041297. The last job to finish scores the panel.
+
+
+## Inkling at TP8 x DP1024 (2026-12-01)
+
+The user chose 1024 nodes and global batch 1024 for Inkling S1 and S2, to cut
+the number of 12-hour allocations. Inkling is no longer batch-matched to the
+GPT-OSS arms (batch 184). At TP8 x DP184 an Inkling update takes about
+410-440 s whatever the node count (one row per replica, CPU-offloaded
+parameters), so more nodes only help with a larger batch.
+
+Recipe (`config/world_model_s1_model_comparison_inkling_1024.json`, Inkling
+arms only): TP8 x DP1024, batch 1024, S1 v10 = 54 updates (2 warmup), LR scaled
+by sqrt(1024/184) = 2.36 (full 2.36e-5, LoRA 2.36e-4), recovery checkpoint every
+3,600 s (a full Inkling checkpoint is 12.3 TB). Plan alarm cadence for this
+batch is 18 updates in S1 and 32 in S2. S1 should fit one 12-hour allocation.
+
+Code (local branch `inkling-tp8-dp1024`, commit `2f07811`, parent `1feaf13`;
+the `s2-v4` checkout and its uncommitted files were not touched):
+- Parallel full-model export. At S0 one rank wrote every safetensors file
+  (38 min) and then hashed 1.89 TB alone (27 min), pausing training 65-70 min
+  per alarm snapshot. Now shard j belongs to DP replica j mod DP; owners
+  rebuild within their TP group and write and hash concurrently, in rounds of
+  one shard per replica (bounded host memory at small DP). The read-only gather
+  uses `modifier_rank=None`, skipping DeepSpeed's exit broadcast and write-back.
+  File names, index and receipt layout are unchanged.
+- Pipeline: resume from the newest complete checkpoint (recovery saves after
+  the last summary); a run that failed before its first checkpoint is moved to
+  `abandoned-before-checkpoint-<job>/` and restarted; with
+  `max_failure_retries` in the plan, a crashed `srun` requeues the allocation
+  excluding nodes whose tasks exited with an error (`excluded_nodes.json` in
+  the run directory); each train allocation, and completion, starts an alarm
+  watcher if none is live (the LoRA watcher 6040266 died mid-run on 11-30 and
+  nothing restarted it).
+- The native qualifier and launcher read batch, DP and node count from the
+  matrix instead of assuming 184.
+
+Pilot: `config/world_model_s0_model_comparison_inkling_1024.json` (diagnostic,
+Inkling full from original weights). Receipt
+`launch_reports/inkling_1024_20261201/` (44 pinned files). Jobs: S0 cache
+6047888, S1 cache 6047889 (CPU), qualification 6047890 (1024 nodes, 4 h,
+afterok 6047888; weights under `diagnostic_runs/inkling_tp8_dp1024_20261201`).
+It measures update time, checkpoint and parallel-export time at 8,192 ranks;
+the qualifier re-hashes every export file from disk.
+
+S1 launch (after the pilot passes and each Inkling S0 validation gate passes):
+a new plan with `stage_configs.s1` pinned to the 1024 matrix, `curriculum_parents`
+pinning each arm's S0 selected export and validation report, `cache_dependencies`
+s1 inkling = 6047889, `max_failure_retries` 3, alarm cadence s1 18, and
+single-allocation Inkling evaluation (for example 64 replicas x 16 nodes); then
+`world_model_comparison_pipeline.py --submit --stage s1`.
+
+Open cost question: after S1 validation passes, the pipeline queues sealed S0
+and S1 tests. Inkling generates about 2 min per row per 16-node replica, so the
+120,766-row S0 retention panel is roughly 4,000 replica-hours (about 64K
+node-hours). Decide whether to run it in full before S1 validation finishes.
+
+### Follow-up 2026-12-01 afternoon: replay, one-allocation validation, sampled tests
+
+- Pilot 6047890 loaded in 87 min at 1024 nodes (vs about 15 at 184), passed
+  initial validation (eval loss 1.159), then one rank of 8,192 (frontier09044)
+  raised "Expert routing changed during activation recomputation" in update 1.
+  The user chose GPT-OSS-style routing replay for Inkling (commit `1b996fa`):
+  the replay function is installed before Inkling's activation offload wraps
+  each layer (otherwise offload is silently dropped), carries
+  `use_reentrant=True`, and only routed layers must replay a top-k (Inkling's
+  leading layers are dense). Both TP8/DP1024 matrices select
+  `reentrant_with_routing_replay_v2` for Inkling. Replay pilot 6050002
+  (receipt `launch_reports/inkling_1024_20261201_replay/`, 30 pinned trainer
+  files only, so evaluation edits cannot fail its hash checks).
+- Receipt bug: `submit()` wrote `array=range(...)` to JSON, so an array
+  evaluation crashed after queueing and never queued its merge (Inkling full
+  export 6048189 -> array 6049234, no merge; shard 2 segfaulted on
+  frontier07112). Fixed in `1b996fa` and in the LoRA snapshot.
+- Inkling full S0 validation now runs as one allocation, as the user prefers:
+  array 6049234 cancelled (its 207 rows kept in
+  `validation-s0.partial-16replicas-6049234`), job 6049917 = 64 replicas x 16
+  nodes, 6 h, from snapshot `...173610Z` (its eval launcher replaced by the
+  `...173919Z` version with REPLICAS/REPLICA_LIST/RUN_SECONDS; plan pins
+  updated). Warm Inkling generation is about 2 min/row per 16-node replica.
+- Sealed tests use a stratified sample (user decision; commit `900afb3`):
+  `stratified_sample` in `world_model_comparison_eval.py`, strata = question
+  family x expected status, proportional (largest remainder, >= 1 per
+  stratum), rows ranked by SHA-256(seed:record_id), own panel ID with the
+  sample block in panel_identity; drawn only after the gate check. Plans set
+  `evaluation.<model>.test_samples.<stage> = {rows, seed}`. Inkling uses
+  4,096 rows, seed 20261201 (about 2-3K node-hours instead of ~130K).
+  Full-arm sampled S0 test 6050032 is queued afterok 6049917.
+- The alarm shard identity hashes `world_model_comparison_eval.py` and the
+  runner, so the LoRA snapshot's evaluator must not change until its final
+  alarm is done. Its `scripts/world_model_comparison_pipeline.py` was patched
+  instead (plan keys `validation_allocation`, `sealed_test_allocation`): after
+  its export, LoRA validation runs as one 64 x 16-node allocation (9 h) and the
+  sampled S0 test follows afterok from the `...173610Z` snapshot, which carries
+  the sampler. Neither queues anything else.
+- For the S1 plan: set `evaluation.inkling.test_samples.s0 = {"rows": 4096,
+  "seed": 20261201}` so the S0 retention test is sampled; S1 test (6,875 rows)
+  can run in full.
+
+### 2026-12-03: S1 v11 launches (GPT-OSS LoRA, GPT-OSS full, Inkling full)
+
+Already queued: do not resubmit. Receipt and plans are in
+`diagnostics/model_comparison_production/20261203_s1_v11/` (`launch.py`,
+`submissions.json`, `gpt_plan.json`, `inkling_plan.json`).
+- Source: frozen snapshot `../mentor-rl-s1-v11-launch-20261203T154917Z`, built
+  from local commit `1faa0c1` (branch `s1-v11-launch-20261203`). That commit is
+  `inkling-tp8-dp1024` plus the working tree as it stood (S1 v11, the lattice,
+  TP route adoption, gate override). S1 v11 and the lattice are also on local
+  `main` (`77800fa`). Delete the snapshot once nothing queued or running
+  depends on it.
+- Jobs:
+  - S1 v11 cache 6069480 (both models).
+  - GPT-OSS LoRA, legacy 32-node runner: 6069481.
+  - GPT-OSS full: qualification 6069482 -> train 6069483 -> validation-s1
+    6069484 -> test-s1 6069485 and test-s0 6069486 (184 replicas,
+    PUBLISH_FINAL_EVAL=0; publish from a login node).
+  - Inkling full S1 v11 train 6069487 (1024 nodes), afterok pilot 6069471 and
+    cache 6069480. Parent: step-90 export with the 2026-12-02 gate-override
+    receipt. The pipeline then queues one-allocation validation and the sealed
+    tests (S0 sampled 4,096 rows, seed 20261201; S1 full).
+- The pilot's 31 pinned files are byte-identical to the snapshot. Inkling LoRA
+  S1 waits for its S0 watcher 6069467, export and validation.
+- `runtime/world_model_training.py` now lists `context_id_parsing` (S1.5). Its
+  hash keys every token cache, so any canonical-checkout job needs rebuilt
+  caches.
+
+## RCCL corrupts DP-184 collectives; S2 v6 LoRA and memory fixes (2026-12-03)
+
+S2 v6 GPT-OSS qualifications (receipts in
+`launch_reports/s2_v6_from_s1_v10_20261203T183223Z/`) both died at update 1.
+LoRA 6070738 had TP route disagreement on 1.3-3.2% of tokens in every TP
+group; full 6070742 ran out of GPU memory on a long row. Evidence and scripts
+are in `diagnostics/s2_v6_lora_tp_divergence/`.
+
+### Route disagreement is collective corruption, not trainer code
+
+- The exact trainer construction (`diag_lora_zero3.py`) is clean at 1, 2 and
+  8 nodes. At 184 nodes (6073066), after `deepspeed.initialize`, 72 of 761
+  TP-replicated tensors differ across TP ranks: `q_proj.lora_B` and
+  `o_proj.lora_A` (131,072 elements) in every layer. The TP ranks therefore
+  route with different weights.
+- With no model, plain collectives over the eight DP groups of 184 ranks (one
+  GCD per node, eight groups sharing each node's NICs) return wrong data.
+  Stack: RCCL 2.21.5 bundled with torch, aws-ofi-rccl, CXI.
+  - Default protocol: all-gather and reduce-scatter are wrong for totals of
+    262,384-368,000 bytes, in every repeat (6073346, 6073511). All-reduce was
+    always exact.
+  - `NCCL_PROTO=^LL`: all-gather and reduce-scatter become exact, but
+    broadcasts of 100-240 KB are corrupted (the LL128 path). On the model
+    (6073415) 140 tensors then differ, now the 92,160-element LoRA tensors.
+  - `^LL128`, `FI_CXI_RDZV_PROTO=alt_read` and `NCCL_NET_GDR_LEVEL=0` do not help.
+  - `NCCL_PROTO=Simple` is exact for every collective and size tested.
+- Fix: `export NCCL_PROTO=Simple` in TP8 x DP184 jobs. Verified on the S2 v6
+  LoRA model at 184 nodes (6073552, `diag_lora_zero3_184_simple.slurm`):
+  - After initialize, 0 of 761 replicated tensors differ.
+  - Route disagreement is 0 in all 184 TP groups in each of: full step-0
+    validation (368 rows, up to 8,182 tokens), the grad-enabled first
+    training forward, eval, and eval with the adapter disabled.
+  - Timing (6073637, `rccl_protocol_timing.py`, 184 nodes): Simple adds
+    about 1.3-1.4 ms to each collective up to 262 KB (about 1.0-1.6 ms
+    becomes 2.3-2.6 ms). From 1.5 MB to 1.5 GB, all-gather and
+    reduce-scatter take the same time.
+  - `world_model_comparison.slurm` (training and native qualification) and
+    `world_model_comparison_pipeline.slurm` now export
+    `NCCL_PROTO=${NCCL_PROTO:-Simple}`. Frozen snapshots and jobs already
+    queued keep their own copies of the launchers.
+- Other runs: any DP-184 job on the default protocol (GPT-OSS full S0/S1,
+  comparison evals) may have gathered wrong parameters, or reduced wrong
+  gradients, whenever a collective fell in that size window. Not checked:
+  which full-model collectives fall in the window, Inkling at DP 1024, and
+  whether earlier "Expert routing changed during activation recomputation"
+  errors had the same cause.
+
+### Long-row OOM and the bounded-memory module
+
+- Eager GPT-OSS attention with sinks materializes several (64, T, T) tensors
+  per layer, and `assistant_loss` makes fp32 copies of the (T, 201,088)
+  logits. `mem_probe.py` (6072826; two layers at real widths, TP8, replay
+  checkpointing) measured peak memory above baseline, eager vs bounded:
+
+  | Tokens | Eager (GiB) | Bounded (GiB) |
+  |---:|---:|---:|
+  | 3,849 | 11.5 | 5.9 |
+  | 6,145 | 23.5 | 7.4 |
+  | 8,167 | 38.3 | 8.3 |
+
+- `scripts/gpt_oss_memory_bounded.py` contains blockwise sink attention (sinks
+  folded into the log-sum-exp; backward recomputes the probabilities) and
+  blockwise cross entropy. On CPU in float64 it matches HF eager attention and
+  `assistant_loss` to rounding.
+- Speed and accuracy (probes 6073597 and 6073606, warm runs): bounded is as
+  fast as eager (8,167 tokens: 2.6 s vs 3.0 s per row). Both differ from an
+  fp32-attention reference by the same amount. Median relative gradient
+  difference, bounded vs eager: 0.20 vs 0.22 at 2,048 tokens, 0.22 vs 0.23 at
+  3,849, 0.18 vs 0.17 at 6,145. That level is the noise floor of the
+  random-weight bf16 probe model, shared by both versions.
+- The trainer wiring is `trainer_bounded_memory.patch`. It is opt-in through
+  `shared_settings.gpt_oss_memory_policy = "bounded_attention_and_loss_v1"`
+  and applies to GPT-OSS only. It is not applied: queued GPT-OSS LoRA S1
+  6070934 pins the trainer files.

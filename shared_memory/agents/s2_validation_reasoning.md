@@ -1,5 +1,7 @@
 # S2 validation reasoning
 
+**Current v5 status (2026-11-30): the corpus is assembled and independently verified; training hand-off remains pending.** See the [completed assembly](#step-3-v5-corpus-assembly-complete-2026-11-30). Earlier dated sections retain the ingredient and v3/v4 history.
+
 AGENTS.md requires validation reasoning in the style of the corpus being
 trained. Each corpus version that rewrites reasoning re-renders the frozen v1
 validation rows with its own renderers. Questions, tool calls, tool responses and
@@ -538,11 +540,16 @@ prompt/contract routing, select the ordered legacy exports, and check the
 ordinary/contrast/failure balance and 80/15/5 S2/S1/S0 mixture. S2.1 remains the
 next family under the existing plan; the evaluator freeze still applies.
 
-## Step 2: remaining full-source families (in progress, 2026-11-29)
+## Step 2: full-source family ingredients complete (2026-11-30)
 
-The user explicitly requested continuing through **all remaining S2 families**
-after S2.1 in the same pass. This work stops before full-corpus assembly and
-training; preserve the evaluator freeze and the existing recipe/mixture.
+The requested eight remaining ingredients, **S2.2, S2.5 and S2.8–S2.13**, are
+published and independently verified. Together with S2.1/S2.3/S2.4/S2.6/S2.7,
+all **13 family ingredients / 394 retained types** are available: **174,094 fresh
+training rows, 22,540 new offline-validation rows and 13,630 protected replay
+rows**, before assembly. This completes the requested ingredient pass; full
+corpus assembly and training remain next. The evaluator freeze still applies.
+
+### S2.1 prerequisite (completed earlier)
 
 **S2.1 is built and verified.** Config:
 `config/corpora/s2_v5_s2_1_full_source.json`; output:
@@ -581,11 +588,213 @@ exact float32 weights were separately checked against pinned CSR binary files.
 Receipts: `diagnostics/s2_v5_preparation/s2_1_full_source_verification.json`,
 `s2_1_full_source_build.log`, and `s2_1_tests.log`.
 
-Remaining: S2.2, S2.3, S2.5, S2.6, S2.8–S2.13. S2.4 and S2.7 are already built.
-Unfinished shared work is in `source_catalog_wire.py` (general reversible catalog
-transport) and `source_task_reasoning.py` (fresh native rows checked using visible
-evidence, actual split labels and existing family arithmetic validators).
-These shared files are **not yet production-verified**. The training-only probe
-`diagnostics/s2_v5_preparation/remaining_reasoning_probe.json` records current
-prototype coverage and unsupported special branches; it must not be represented
-as a completed family build. No new training or inference job has been submitted.
+### Eight remaining ingredients
+
+| Family | Types | Fresh train | New validation | Protected replay | Legacy validation | Max train / validation tokens | Independent verification |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| S2.2 | 22 | 9,840 | 1,228 | 64 | 1,408 | 8,192 / 8,188 | [Passed](../../diagnostics/s2_v5_preparation/s2_2_full_source_verification.json) |
+| S2.5 | 25 | 12,796 | 1,597 | 128 | 1,600 | 6,355 / 6,101 | [Passed](../../diagnostics/s2_v5_preparation/s2_5_full_source_verification.json) |
+| S2.8 | 29 | 10,797 | 1,614 | 96 | 1,856 | 8,191 / 8,039 | [Passed](../../diagnostics/s2_v5_preparation/s2_8_full_source_verification.json) |
+| S2.9 | 30 | 12,928 | 1,660 | 1,568 | 1,920 | 7,422 / 6,303 | [Passed](../../diagnostics/s2_v5_preparation/s2_9_full_source_verification.json) |
+| S2.10 | 34 | 13,425 | 1,799 | 604 | 2,176 | 7,912 / 5,809 | [Passed](../../diagnostics/s2_v5_preparation/s2_10_full_source_verification.json) |
+| S2.11 | 36 | 15,297 | 2,066 | 64 | 2,304 | 6,080 / 4,405 | [Passed](../../diagnostics/s2_v5_preparation/s2_11_full_source_verification.json) |
+| S2.12 | 36 | 17,068 | 2,216 | 32 | 2,304 | 5,663 / 5,539 | [Passed](../../diagnostics/s2_v5_preparation/s2_12_full_source_verification.json) |
+| S2.13 | 38 | 15,120 | 1,902 | 2,698 | 2,432 | 4,520 / 4,524 | [Passed](../../diagnostics/s2_v5_preparation/s2_13_full_source_verification.json) |
+| **Total** | **250** | **107,271** | **14,082** | **5,254** | **16,000** | **8,192 / 8,188** | **All eight passed** |
+
+Each config is `config/corpora/s2_v5_s2_N_full_source.json`; its active output is
+`data/world_model_v4/diagnostics/s2_v5_s2_N_full_source/`. The manifests pin full
+build IDs, implementations, sources, sampling frames, exclusions and budgets.
+All published fresh rows pass native source/visible-prefix checks, serialized
+production adaptation and the fixed gold budgets. Independent saved-file checks
+also verify input/artifact pins, declared split-unit separation, sampling
+probabilities, protected replay/legacy bytes, raw CSR truth, compiled-runtime
+comparisons and all 12 frozen evaluator hashes. Original native source snapshots
+remain distinct from the symmetric float32 stored network. Catalog ranges and
+column tables preserve native values, including structural zero-weight edges;
+degree/rank populations and shortest paths use complete declared source views.
+
+Git provenance is recorded in
+[`family_completion_provenance.json`](../../diagnostics/s2_v5_preparation/family_completion_provenance.json)
+and each `s2_N_code_provenance.json` receipt in the same directory. Separate Git
+refs retain the exact generation sources and verifier bytes without moving the
+active branch or changing the user's index. S2.8 retains its original generation
+snapshot; its compatible saved-row validator initialization is separately
+pinned. Verification reports retain their original bytes, with Git associations
+recorded afterward in the provenance receipts.
+
+Actual visible coverage is recorded in
+[`visible_semantic_coverage.json.gz`](../../diagnostics/s2_v5_preparation/visible_semantic_coverage.json.gz)
+(627,635 bytes; SHA256
+`db8ce8a674c0a9e63eb0500b6250bf9af31d5f78a144c5f39c38a685700be388`).
+The generic [`audit_world_model_s2_semantic_coverage.py`](../../scripts/audit_world_model_s2_semantic_coverage.py)
+takes explicit candidate configs and output, uses each configured release, and
+checks fresh split hashes. It covers these eight ingredients' **500 case/split
+groups**, separating public requests/subjects, scopes, directions, evidence,
+transport, execution/outcome branches and wording from private proposal
+coordinates. For example, S2.9.24 has 508 training coordinates and 955 private
+genes but **361 visible literal requests and zero canonical requested subjects**;
+S2.10.30 has 512 coordinates and 967 private genes, also **361 requests / zero
+subjects**. Both have one initial evidence state and one execution branch.
+Unresolved/ambiguous aliases are not converted into subjects; unique current
+registry observations can establish aliases and versioned IDs. S2.13's six
+family vocabulary cards contribute one row per type per split and **zero source
+subjects**; changing their wording does not create new source instances.
+
+Coverage remains conditional on declared eligibility and finite source frames,
+not a census of all graph subsets or execution conditions. Rare branches retain
+their genuine smaller populations. S2.10.20 has two training units and one
+validation unit: complete native SCC searches add a 37-gene training witness
+(7,912 tokens) and an eight-gene held-out witness beyond triangle-only proposals.
+No source edge or predicate was weakened to fill a quota. S2.5 has positive
+membership examples from all 357 nonempty stored layers in both splits; S2.12
+queries all 358 layers, while its validation positives cover 356, with the missing
+positive layer covered by S2.5 validation. Pair-split families permit endpoint
+gene overlap across splits; their declared pair units remain separate. The
+coverage report documents exact cardinalities and hashes, conservative identity
+rules and explicitly abbreviated state examples. Earlier training-only probes
+are historical diagnostics rather than the published ingredient artifacts.
+
+**Next: full assembly.** Consume the active family manifests, preserve protected
+examples, select S2.4's `ordered_replay_train.jsonl` and
+`ordered_legacy_validation.jsonl`, declare prompt/contract routing, and check the
+whole corpus through the trainer/evaluation adapters and fixed budgets. Verify
+ordinary exposure exceeds its aggregate contrast/failure exposure and preserve
+the initial 80/15/5 S2/S1/S0 mixture and existing parent/objective/training recipe.
+Keep scored legacy panels, parser, scoring fields, decoding and budgets frozen;
+new full-source validation remains offline corpus evidence. Verified catalog
+evaluation plus broader independent full-population holdouts remain the mandatory
+later repair described above. No new training or inference job was submitted,
+and accuracy improvement remains unmeasured.
+
+## Step 3: v5 corpus assembly complete (2026-11-30)
+
+The corpus is published at `data/world_model_v4/corpora/s2_production_v5_8k/`, build
+`61a22348fd63c905358a13a85d28b1fd8e2f4c4f18a4148a6199ac4a55fcc241`. The version selects
+[`s2_v5_assembly.json`](../../config/corpora/s2_v5_assembly.json), consumed by the
+generic [`assemble_world_model_s2_source_corpus.py`](../../scripts/assemble_world_model_s2_source_corpus.py).
+All **394 types** remain in training and fresh offline validation.
+
+| Cohort | Rows |
+| --- | ---: |
+| Fresh S2 training | 169,250 |
+| Protected S2 replay | 13,630 |
+| S1 replay | 34,290 |
+| S0 replay | 11,430 |
+| **All training** | **228,600** |
+| Fresh offline validation | 22,540 |
+| Separate historical validation bridge | 25,144 |
+| Sealed test, copied opaquely | 25,216 |
+
+Training is exactly **80/15/5 S2/S1/S0 by logical row exposure**. Every protected
+row is retained byte for byte from its trainer export, including S2.4's ordered
+copies. Global held-out split units, source units scoped by full source identity,
+and model/row identities are reserved before sampling. The assembly excludes
+**116** conflicting fresh training rows and
+records every exclusion; original source files are unchanged. Source-unit
+separation does not promise edge-disjoint graphs or unseen intermediate genes.
+
+S2 row exposure is **138,362 ordinary / 20,479
+contrast / 24,039 failure**. Ordinary rows exceed contrasts and
+failures combined in all **56 actual request-form groups**.
+Protected forms use their actual metadata rather than fresh-case defaults.
+Optional fresh auxiliary draws use capped equal case quotas and seeded sampling
+without replacement; minima and exact-mixture alignment preserve retained types.
+Saved-pool draw fractions are separate from original source proposal/frame
+probabilities. Supervised-token counts are reported separately in the verifier
+receipt; the balance policy is explicitly a row-exposure policy.
+Ordinary S2 examples also account for **110,270,086 of
+145,323,906 supervised S2 tokens (75.9%)**.
+
+All **276,284** non-test saved rows pass
+production flattening and complete tokenization with nonempty current-turn
+assistant masks and no truncation. Maximum lengths are **8,192
+training / 8,188 fresh validation /
+8,137 historical bridge**. The independent saved-file
+verifier checks source-line bytes, all file/config/code pins, deterministic
+selection, protected coverage, reservations, mixture and local quotas. Its
+representatives also pass the existing trainer's segment and structured-final
+field-mask checks. Assembly/adapter regressions: **80**; independent verifier
+regressions: **18**. No test body was decoded. All 12 frozen evaluator hashes,
+legacy scored panels, parser, decoding and budget settings remain fixed.
+
+The selected-fresh semantic audit covers all 13 families and **788 type/split
+groups**, with **169,250 train / 22,540
+validation rows**. It verifies aligned source/token receipts and recomputes
+visible requested subjects, scopes, directions, evidence states, execution
+branches and wording separately from private proposal coordinates. Source-free
+vocabulary cards remain source-free. The original eight-family ingredient
+coverage report describes the earlier, larger proposal ingredients; use the
+assembled report for selected examples.
+
+Fresh and historical validation remain separate cohorts with native IDs:
+**87 shared IDs** and
+**0 shared model traces** are
+reported, and these cohorts must not be pooled as independent evidence. New
+catalog validation is offline teacher-forced evidence; legacy generation alarm
+and scored test inputs remain at their unchanged source paths.
+
+Evidence:
+
+- [Corpus manifest](../../data/world_model_v4/corpora/s2_production_v5_8k/manifest.json)
+- [Selection and exclusions](../../data/world_model_v4/corpora/s2_production_v5_8k/selection_report.json)
+- [Independent verification](../../diagnostics/s2_v5_preparation/assembly_verification.json)
+- [Selected semantic coverage](../../diagnostics/s2_v5_preparation/assembled_visible_semantic_coverage.json.gz)
+- [Git provenance](../../diagnostics/s2_v5_preparation/assembly_code_provenance.json)
+
+**Next: prepare the existing training hand-off.** The assembly config pins v4 in
+`previous_training_recipe`; retain its model, passing S1 parent, objective,
+optimizer, batch, one epoch, monitoring and tracking. Existing SFT tokenization
+and loss telemetry are verified, but the existing trainer/helper/validator still
+need their hardcoded corpus identity checks generalized to the new pinned
+manifest. Recompute dataset-derived steps/padding and new implementation pins;
+do not create another versioned trainer or launcher. GPU preflight, training and
+generation evaluation have not run. Accuracy improvement remains unmeasured.
+Catalog generation evaluation and broader independent source/wording/condition
+holdouts remain the previously recorded mandatory later repairs.
+
+
+## Step 4: GPT-OSS S2 v5 training and evaluation workflows submitted (2026-11-30)
+
+The user explicitly requested new GPT-OSS-120B LoRA and full fine-tuning on v5,
+including evaluation. Both production workflows were submitted and their live
+Slurm resources, exclusions, and afterok dependencies were verified. They are
+pending prerequisites; this is not evidence of completed GPU qualification or
+model improvement.
+
+Source commit: `1feaf13baf81a4221289fb3d35e84932665a5e59`, retained at
+`refs/training-runs/s2_v5_20261130T211304Z`. The active branch/index were preserved.
+The canonical common pipeline uses 316 source-file hash pins; the existing native
+LoRA submitter retains its established pinned-file launch receipt.
+
+| Arm | Preparation and prerequisite jobs | Production training | Evaluation workflow |
+| --- | --- | --- | --- |
+| GPT-OSS-120B LoRA r32 | CPU contract 6042414 → cache 6042415 | 6042418, 184 training + 32 monitoring nodes, 12h | adapter hand-off 6042419 → CPU dispatcher 6042420 → 512-node generation validation |
+| GPT-OSS-120B full | CPU cache 6042411 → 184-node 8k longest-batch/resume qualification 6042412 | 6042413, 184 nodes, 12h, separate 32-node monitor submitted by controller | controller queues 512-node generation validation only after completed training/selected export and final generation alarm |
+
+Both arms use one epoch over the unchanged v5 build
+`61a22348fd63c905358a13a85d28b1fd8e2f4c4f18a4148a6199ac4a55fcc241`
+(228,600 rows; 1,243 updates). Native teacher-forced validation uses the 22,540
+fresh v5 rows. Generation validation uses the unchanged 25,144-row v4 legacy
+bridge, not the fresh catalog validation. The 95% complete structured gate
+controls S2 sealed test and S1/S0 retention submission. All 12 frozen evaluator
+files remain unchanged; no sealed-test bodies were opened during preparation.
+Production W&B uses jail-ai/mentor-sft and the established eight loss plus ten
+generation curves. Diagnostic qualification disables W&B and removes diagnostic
+checkpoint/export weights after saving its passed verdict and small evidence.
+
+Final native config SHA: `8d03d6413267e8be4b89c7e029af2a9f6ea7970a10f5724ccdbd926aef06c6fc`.
+Final evaluation config SHA: `9dbdc0d28bcf9873ff24fdb23320b9a21f05dd4e21ccdcc1f283a7f20c3a769e`.
+Final full matrix SHA: `7c7a754e7b7786f18f843821f4e61ed20f27b4247b973cad5a7c01d600caba39`.
+All eight queued jobs explicitly exclude frontier00916/frontier04979/frontier05310.
+The final launch suite passed 98 tests, with prior source-corpus, frozen alarm,
+and native qualification suites also passing. Native bridge tests use the actual
+aggregate implementation identity recorded by the trainer.
+
+Authoritative receipts: `launch_reports/s2_v5_20261130T211304Z/submission.json`,
+`launch_reports/s2_v5_20261130T211304Z/plan.json`, and
+`launch_reports/s2_v5_20261130T211304Z/scheduler_verification.json`.
+Compact launch evidence: `diagnostics/s2_v5_preparation/production_launch.json`.
+The older `lora_training_handoff.json` is historical and predates the final
+submission-wrapper source pins. Never blindly rerun the submission driver;
+reconcile these job IDs and receipts before any retry.
