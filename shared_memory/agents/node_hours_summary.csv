@@ -1,0 +1,51 @@
+metric,value,note
+window,Mon 2026-11-30 to Sun 2026-12-06,updated 2026-12-07 15:20 local
+total node hours used,102557.7,160 jobs
+training,76586.8,"train, qualification, export"
+eval/test,25740.1,"validation, sealed tests, merges, alarms"
+  of which generation alarms,4683.2,monitoring during training
+other,230.8,diagnostics and unrecognized jobs
+model: inkling,96947.6,
+  inkling training,73241.8,
+  inkling eval/test,23705.8,
+model: gpt-oss-120b,5604.4,
+  gpt-oss-120b training,3345.0,
+  gpt-oss-120b eval/test,2034.2,
+  gpt-oss-120b other,225.2,
+model: other,5.7,
+  other eval/test,0.1,
+  other other,5.6,
+average per day,14651.1,7 days
+syb114 allocation,750000,"showusage, current allocation period"
+syb114 used (project),244824,through midnight yesterday
+syb114 used (this user),152435,
+syb114 remaining,505176,
+syb114 days left at this week's rate,34.5,14651 node hours/day
+LoRA vs full fine-tuning,,Weekly node-hours include failed jobs and retries
+Unassigned mode,,Shared jobs or jobs without a verified fine-tuning mode
+  LoRA total,59274.0,
+  LoRA training,42657.8,
+  LoRA eval/test,16434.3,
+  LoRA other,181.9,
+  LoRA model: inkling,56741.7,
+  LoRA model: gpt-oss-120b,2532.3,
+  LoRA model: other,0,
+  Full total,43234.9,
+  Full training,33929.0,
+  Full eval/test,9305.7,
+  Full other,0.2,
+  Full model: inkling,40205.9,
+  Full model: gpt-oss-120b,3029.0,
+  Full model: other,0,
+  Unassigned total,48.8,
+  Unassigned training,0,
+  Unassigned eval/test,0.1,
+  Unassigned other,48.7,
+  Unassigned model: inkling,0.0,
+  Unassigned model: gpt-oss-120b,43.1,
+  Unassigned model: other,5.7,
+"  LoRA minus full, total",16039.1,Difference in weekly spend across different workloads
+GPT-OSS-120B S2 v6 training-job comparison,,"Same 87 updates, 184 nodes and batch 184, with different S1 v10 checkpoints"
+  S2 v6 LoRA r32 training,672.3,Slurm job 6074429
+  S2 v6 full fine-tuning,586.6,Slurm job 6074431
+  S2 v6 LoRA minus full,85.7,+14.6% versus full fine-tuning
