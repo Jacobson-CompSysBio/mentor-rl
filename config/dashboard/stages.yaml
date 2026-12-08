@@ -41,8 +41,13 @@ stages:
       - version: v4
         model: Inkling
         method: LoRA r32
-        note: Training resumed across allocations. The final alarm watcher 6069467 completed and export 6070337 is queued.
+        note: >-
+          Validation scored 4,042 of 4,096 and missed its gate; the S1 handoff used an explicit
+          override (2026-12-04). The sampled sealed test 6081130 reached its time limit with 53
+          of 64 replicas complete and was not rerun, so this row shows validation.
         report: null
+        validation_report: data/world_model_v4/checkpoints/inkling_lora_routing_repair/20261129T173405Z/inkling-s0-lora-r32/s0/validation-s0/metrics.json
+        test_config: config/world_model_s0_120b_test_v4_final_512n.json
         wandb: jail-ai/mentor-sft/inkling-s0-lora-r32-train-6030829
       - version: v4
         model: Inkling
@@ -139,30 +144,25 @@ stages:
         report: data/world_model_v4/checkpoints/s1_routing_recovery/20261129T174449Z/gpt/oss120b-s0-full/s1/test-s1/metrics.json
         test_config: config/world_model_s1_120b_32n_test_v10_structured95_512n.json
         wandb: jail-ai/mentor-sft/oss120b-s1-full-train-6030951
-      - version: v10
+      # Inkling trains S1 on v11 only. GPT-OSS S1 v11 was cancelled on 2026-12-04:
+      # its S2 v6 runs train from the S1 v10 full fine-tune.
+      - version: v11
         model: Inkling
         method: LoRA r32
-        note: Waits for the Inkling S0 LoRA run.
+        note: >-
+          Trained all 57 updates (6081138, 6087731, 6091084), but the last allocation ended
+          before saving step 57; step 54 is the latest checkpoint. Generation alarm (70 rows):
+          step 18 22.86% ± 5.02, step 36 31.43% ± 5.55. Validation of step 54 was cancelled on
+          2026-12-07 to save compute.
         report: null
-      - version: v10
-        model: Inkling
-        method: full fine-tune
-        note: Waits for the Inkling S0 full fine-tune.
-        report: null
-      - version: v11
-        model: gpt-oss-120b
-        method: LoRA r32
-        note: Initial training 6069481 was cancelled after the cache failure. Alarm smoke 6070001 is running.
-        report: null
-      - version: v11
-        model: gpt-oss-120b
-        method: full fine-tune
-        note: Corpus cache 6069681 completed. Qualification 6069682 is running. Training 6069683 and evaluations 6069684–6069686 are queued behind it.
-        report: null
+        wandb: jail-ai/mentor-sft/inkling-s1-lora-r32-train-6081138
       - version: v11
         model: Inkling
         method: full fine-tune
-        note: Training 6069687 is queued behind the Inkling qualification chain.
+        note: >-
+          Trained 17 of 57 updates (6081136). Resume 6087214 hit a tensor-parallel route
+          disagreement and 6087605 lost W&B and hung; training stopped on 2026-12-07 to save
+          compute. No alarm or validation result.
         report: null
     evaluator_root: null   # test.jsonl lives in the corpus
     contract: runtime/world_model/contract.yaml
@@ -227,15 +227,22 @@ stages:
         gate_report: data/world_model_v4/eval_runs/s2_v4_120b_test/oss120b-plain-base-tokenizer-lora-r32/slurm-5987029/report/metrics.json
       - version: v5
         corpus_root: data/world_model_v4/corpora/s2_production_v5_8k
-        summary: Source-assembled production version. The completed LoRA run has a generation alarm result and awaits a promotion result.
+        summary: >-
+          Source-assembled production version. The LoRA run's final generation alarm
+          scored 208 of 394 (52.8%); its validation was cancelled, so it has no promotion result.
         gate_report: null
       - version: v6
         corpus_root: data/world_model_v4/corpora/s2_production_v6_8k
         summary: >-
           Lattice production corpus with 15,920 training rows, 8,340 validation rows,
           and 107 lattice-grounded protected behaviors. The frozen 24,965-row promotion
-          panel covers 379 cases and all 36 held-out networks. Model evaluation is pending.
-        gate_report: null
+          panel covers 379 cases and all 36 held-out networks. The GPT-OSS full fine-tune
+          from S1 v10 scored 89.42% on validation (7,458 of 8,340), below the 95% gate; the
+          user accepted it on 2026-12-07, and its sealed test is pending.
+        # The promotion gate is the full fine-tune's validation run; switch to its
+        # sealed S2 test (test-s2/metrics.json) once that is scored.
+        gate_report: data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261204T013003Z/oss120b-s0-full/s2/validation-s2/metrics.json
+        test_config: data/world_model_v4/corpora/s2_production_v6_8k_handoff/generation.json
     # The Models tab: each model trained on a corpus version, scored on that
     # version's panel. Pin every run; the first scored entry of a version is the
     # reference the others are compared with. report: null shows as pending.
@@ -246,10 +253,6 @@ stages:
         method: LoRA r32
         note: The v3 gate run above (training 5954302).
         report: data/world_model_v4/eval_runs/s2_v3_120b_test/oss120b-plain-base-tokenizer-lora-r32/slurm-5954314/report/metrics.json
-      # The other three arms of config/world_model_s2_model_comparison.json (corpus v3); not trained yet.
-      - {version: v3, model: gpt-oss-120b, method: full fine-tune, report: null}
-      - {version: v3, model: Inkling, method: LoRA r32, report: null}
-      - {version: v3, model: Inkling, method: full fine-tune, report: null}
       - {version: v4, model: gpt-oss-120b, method: LoRA r32, report: data/world_model_v4/eval_runs/s2_v4_120b_test/oss120b-plain-base-tokenizer-lora-r32/slurm-5987029/report/metrics.json}
       - version: v5
         model: gpt-oss-120b
@@ -261,30 +264,30 @@ stages:
         method: full fine-tune
         note: Qualification 6042412 failed with a HIP kernel error. Dependent training 6042413 was cancelled.
         report: null
+      # Both arms train from the S1 v10 parents (relaunch 20261204T013003Z, NCCL_PROTO=Simple).
+      # The full fine-tune's report is its sealed test; until that exists the row shows validation.
+      - version: v6
+        model: gpt-oss-120b
+        method: full fine-tune from S1 v10
+        note: >-
+          Training 6074431, one epoch (87 updates). Validation scored 7,458 of 8,340, below
+          the 95% gate; the user accepted it on 2026-12-07, which opened the sealed tests.
+          Its S1 retention test kept 6,766 of 6,875 (98.41%, passed). The S2 test is running
+          (6110891, resumed after a node hung in 6107794).
+        report: data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261204T013003Z/oss120b-s0-full/s2/test-s2/metrics.json
+        validation_report: data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261204T013003Z/oss120b-s0-full/s2/validation-s2/metrics.json
+        test_config: data/world_model_v4/corpora/s2_production_v6_8k_handoff/generation.json
+        wandb: jail-ai/mentor-sft/oss120b-s2-full-train-6074431
       - version: v6
         model: gpt-oss-120b
         method: LoRA r32 from S1 v10
-        note: Training 6070739 is queued after qualification 6070738. The v6 corpus retains S1 v11 replay.
-        report: data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261203T183223Z/oss120b-s0-lora-r32/s2/test-s2/metrics.json
-        validation_report: data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261203T183223Z/oss120b-s0-lora-r32/s2/validation-s2/metrics.json
-        test_config: data/world_model_v4/corpora/s2_production_v6_8k_handoff/generation.json
-      - version: v6
-        model: gpt-oss-120b
-        method: Full fine-tune from S1 v10
-        note: Training 6070743 is queued after qualification 6070742. The v6 corpus retains S1 v11 replay.
-        report: data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261203T183223Z/oss120b-s0-full/s2/test-s2/metrics.json
-        validation_report: data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261203T183223Z/oss120b-s0-full/s2/validation-s2/metrics.json
-        test_config: data/world_model_v4/corpora/s2_production_v6_8k_handoff/generation.json
-      - version: v6
-        model: gpt-oss-120b
-        method: LoRA r32
-        note: The production corpus and promotion panel are available. The shared trainer needs a gate-passing S1 v11 LoRA export.
+        note: >-
+          Training 6074429, one epoch (87 updates). Validation scored 2,072 of 8,340, below the
+          95% gate, so its sealed tests stay closed.
         report: null
-      - version: v6
-        model: gpt-oss-120b
-        method: full fine-tune
-        note: The production corpus and promotion panel are available. S1 v11 full qualification 6069682 is running, with S1 training and validation queued behind it.
-        report: null
+        validation_report: data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261204T013003Z/oss120b-s0-lora-r32/s2/validation-s2/metrics.json
+        test_config: data/world_model_v4/corpora/s2_production_v6_8k_handoff/generation.json
+        wandb: jail-ai/mentor-sft/oss120b-s2-lora-r32-train-6074429
     # The S2 code and documents are on s2-dashboard, in the main checkout.
     # Each family has its own contract (manifest.json contract_routes).
     contract:

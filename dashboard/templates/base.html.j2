@@ -13,6 +13,7 @@
   --chip: #eef0f2; --accent: #2f5bd3; --ok: #17733a; --bad: #a12626; --warn-bg: #fff4dc;
   --warn-text: #6b4a00; --del-bg: #fbe3e3; --del-text: #8f1d1d; --ins-bg: #dcf3e3; --ins-text: #12602b;
   --series-1: #2a78d6; --series-2: #eb6834; --grid: #e1e0d9; --axis: #c3c2b7; --ink-2: #52514e;
+  --series-3: #00b894; --series-4: #f2a600;
   --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
@@ -23,6 +24,7 @@
     --chip: #23272e; --accent: #8fb0ff; --ok: #7fd49a; --bad: #ff9b9b; --warn-bg: #3a2f14;
     --warn-text: #f3d48c; --del-bg: #4a1f23; --del-text: #ffb7b7; --ins-bg: #183a26; --ins-text: #a3e6b6;
     --series-1: #3987e5; --series-2: #d95926; --grid: #2c2c2a; --axis: #383835; --ink-2: #c3c2b7;
+    --series-3: #00a888; --series-4: #d28e05;
   }
 }
 :root[data-theme="dark"] {
@@ -31,6 +33,7 @@
   --chip: #23272e; --accent: #8fb0ff; --ok: #7fd49a; --bad: #ff9b9b; --warn-bg: #3a2f14;
   --warn-text: #f3d48c; --del-bg: #4a1f23; --del-text: #ffb7b7; --ins-bg: #183a26; --ins-text: #a3e6b6;
   --series-1: #3987e5; --series-2: #d95926; --grid: #2c2c2a; --axis: #383835; --ink-2: #c3c2b7;
+  --series-3: #00a888; --series-4: #d28e05;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -175,6 +178,12 @@ table.splits tr.changed td { background: var(--warn-bg); }
 .dot { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; z-index: 1;
   background: var(--series-2); opacity: .5; }
 .thr { position: absolute; top: 0; bottom: 0; border-left: 1.5px dashed var(--ink-2); }
+/* Dodged dot plot: one hairline lane per series, top to bottom in legend order; the
+   colors are the categorical slots in fixed order, which stay apart lane to lane */
+.lane { position: absolute; left: 0; right: 0; border-top: 1px solid var(--grid); }
+.pt.s2, .key.pt.s2 { background: var(--series-2); }
+.pt.s3, .key.pt.s3 { background: var(--series-3); }
+.pt.s4, .key.pt.s4 { background: var(--series-4); }
 .bar-value { font-size: 12px; text-align: right; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .bar-row.axis { min-height: 18px; }
 .bar-row.axis .track { height: 18px; background: none; border: 0; }

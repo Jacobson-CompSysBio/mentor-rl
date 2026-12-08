@@ -64,6 +64,12 @@ with a dashed outline has no data yet.
   histogram of how those accuracies spread.
   Below that, every family and question type is described, with its row
   counts.
+- **Models**, when a stage has trained models, charts every model's
+  structured accuracy, grouped by the data version it trained on, and lists
+  its run, gate result, and W&B link. Below that, one version's accuracy by
+  question type puts every model in the same chart: each type has one lane
+  per model, in the legend's order and color. Rates compare directly only
+  within a version, and only between runs the table does not flag.
 - **Failures**, when a stage has it, shows where the current version's
   held-out answers go wrong: by answer field, by kind of error, and by
   question type, with example rows.

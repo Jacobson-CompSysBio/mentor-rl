@@ -1,5 +1,6 @@
-// A column chart, a dot plot, and a histogram for the stage page, built as HTML
-// so they fit any width.
+// A column chart, dot plots (one series with a compare series, or up to four
+// series in lanes), and a histogram for the stage page, built as HTML so they
+// fit any width.
 //
 // Rates run from 0 to 100% on one axis. Columns are at most 24px thick, with a
 // rounded data end and a square base; gridlines are hairlines; a dashed line
@@ -64,6 +65,43 @@ function barRows({ groups, threshold, series, label }) {
       `<div class="bar-label"><span class="mono">${esc(item.label)}</span> <span class="muted">${esc(item.sublabel || "")}</span></div>` +
       `<div class="track points">${thr}${dot}${point}</div>` +
       `<div class="bar-value">${item.value === null || item.value === undefined ? "—" : rate(item.value)}</div></div>`;
+  };
+  return `<figure class="chart bars" aria-label="${esc(label)}">${legend}${axis}` +
+    groups.map((group) => `<div class="bar-group"><div class="bar-group-title">${esc(group.title)}` +
+      (group.note ? ` <span class="muted">${esc(group.note)}</span>` : "") + "</div>" +
+      group.rows.map(row).join("") + "</div>").join("") + "</figure>";
+}
+
+const DODGE_STEP = 11; // px between the lanes of a dodged row
+
+function dodgedRows({ groups, threshold, series, label }) {
+  // A dot plot with one dot per series in every row: each series keeps its own
+  // lane, top to bottom in legend order, so every dot and whisker stays visible
+  // where values are close. At most four series (the categorical colors that
+  // stay apart lane to lane). series: [name]; group: {title, note, rows:
+  // [{label, sublabel, values: [{value, se} or null, one per series], tip}]}.
+  const height = Math.max(24, 12 + DODGE_STEP * (series.length - 1));
+  const lane = (i) => (height - DODGE_STEP * (series.length - 1)) / 2 + DODGE_STEP * i;
+  const axis = '<div class="bar-row axis"><div class="bar-label"></div><div class="track">' +
+    AXIS.map((t) => `<span style="left:${t * 100}%">${t * 100}%</span>`).join("") + "</div><div></div></div>";
+  const whiskers = groups.some((group) => group.rows.some((item) => item.values.some((entry) => entry && entry.se)));
+  const legend = '<div class="legend">' +
+    series.map((name, i) => `<span><i class="key pt s${i + 1}"></i>${esc(name)}</span>`).join("") +
+    (whiskers ? '<span><i class="key err"></i>± 1 standard error</span>' : "") +
+    (threshold ? `<span><i class="key thr"></i>${esc(threshold.label)}</span>` : "") + "</div>";
+  const row = (item) => {
+    const marks = item.values.map((entry, i) => {
+      const guide = `<i class="lane" style="top:${lane(i)}px"></i>`;
+      if (!entry || entry.value === null || entry.value === undefined) return guide;
+      const span = errorSpan(entry.value, entry.se);
+      return guide + (span ? `<i class="bar-err" style="top:${lane(i) - 4}px;height:8px;left:${span[0] * 100}%;` +
+        `width:${(span[1] - span[0]) * 100}%"></i>` : "") +
+        `<i class="pt s${i + 1}" style="left:${entry.value * 100}%;top:${lane(i)}px"></i>`;
+    }).join("");
+    const thr = threshold ? `<i class="thr" style="left:${threshold.value * 100}%"></i>` : "";
+    return `<div class="bar-row" tabindex="0" data-tip="${esc(item.tip)}">` +
+      `<div class="bar-label"><span class="mono">${esc(item.label)}</span> <span class="muted">${esc(item.sublabel || "")}</span></div>` +
+      `<div class="track dodged" style="height:${height}px">${thr}${marks}</div><div class="bar-value"></div></div>`;
   };
   return `<figure class="chart bars" aria-label="${esc(label)}">${legend}${axis}` +
     groups.map((group) => `<div class="bar-group"><div class="bar-group-title">${esc(group.title)}` +

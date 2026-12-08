@@ -11,9 +11,9 @@ of versions, and its tabs show:
 - Versions: a gate-rate chart and every version's change and gate results;
 - Question types: accuracy by question type, a histogram of how those
   accuracies spread, and what each type asks;
-- Models, when the registry lists models: for one corpus version, each
-  model's structured accuracy on that version's panel, overall and by
-  question type, with its W&B run;
+- Models, when the registry lists models: every model's structured
+  accuracy, grouped by corpus version, with its W&B run, then accuracy by
+  question type for every scored model of one version at once;
 - Failures, when failures.py has collected them: where the held-out answers
   of the current version go wrong, by field, category, and case;
 - Tools and Raw data sources: the tool reference and every file the stage
@@ -94,7 +94,7 @@ def stage_data(stage: dict, data: Path) -> dict | None:
             continue
         if entry.get("summary"):
             version["summary"] = entry["summary"]
-        version["gate"] = gate_info(entry.get("gate_report"))
+        version["gate"] = gate_info(entry.get("gate_report"), entry.get("test_config"))
         version["vs_previous"] = None
         if version["gate"]:
             if previous:
