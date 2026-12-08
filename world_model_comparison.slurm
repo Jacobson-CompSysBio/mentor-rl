@@ -86,6 +86,9 @@ export NCCL_OFI_USE_NICLIST=hsn0
 export NCCL_SOCKET_IFNAME=hsn0 GLOO_SOCKET_IFNAME=hsn0
 export NCCL_SOCKET_FAMILY=AF_INET GLOO_SOCKET_FAMILY=AF_INET
 export NCCL_DEBUG="${NCCL_DEBUG:-WARN}" TORCH_NCCL_ASYNC_ERROR_HANDLING=1
+# RCCL 2.21.5 + aws-ofi-rccl returns wrong data from LL/LL128 collectives over the
+# 184-rank DP groups (diagnostics/s2_v6_lora_tp_divergence); only Simple is exact.
+export NCCL_PROTO="${NCCL_PROTO:-Simple}"
 export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-7}" MAX_JOBS=1
 export TORCH_EXTENSIONS_DIR="/mnt/bb/${USER}/mentor-zero3-extensions"
 ulimit -c 0
