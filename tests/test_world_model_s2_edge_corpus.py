@@ -1,5 +1,4 @@
 """Independent edge-state, reference-order and saved-wire checks."""
-from copy import deepcopy
 import json
 
 import pytest

@@ -1,5 +1,4 @@
 """Stored degree unions preserve zero edges and exclude quarantined endpoints."""
-from pathlib import Path
 from types import SimpleNamespace
 import numpy as np
 from runtime.world_model.source_degree_index import SourceDegreeIndex

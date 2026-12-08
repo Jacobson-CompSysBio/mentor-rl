@@ -12,7 +12,7 @@ import pytest
 from runtime.world_model import s2_4_trace_rollout_v2 as adapter
 from runtime.world_model import s2_4_trace_validation_v2 as validator
 from runtime.world_model import s2_4_trace_render_v2 as renderer
-from runtime.world_model.s2_case_specs_v2 import load_case_specs, fingerprint, encoded
+from runtime.world_model.s2_case_specs_v2 import load_case_specs, fingerprint
 from runtime.world_model.s2_3_tokens import load_tokenizer
 from runtime.world_model.s2_production_adapter import tokenize_row
 from scripts.freeze_world_model_s2_baseline import Inputs

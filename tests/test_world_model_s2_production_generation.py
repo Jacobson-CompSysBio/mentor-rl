@@ -3,7 +3,6 @@
 from copy import deepcopy
 import hashlib
 import json
-from types import SimpleNamespace
 
 import pytest
 

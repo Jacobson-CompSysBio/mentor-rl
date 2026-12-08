@@ -4,7 +4,6 @@ import copy
 import json
 import os
 from pathlib import Path
-import sys
 import tempfile
 from types import SimpleNamespace
 import unittest

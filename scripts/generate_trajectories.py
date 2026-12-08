@@ -3114,7 +3114,7 @@ class OpenAICompatibleCandidateGenerator:
             sections[base_key] = len(content)
             try:
                 payload = json.loads(content)
-            except Exception:
+            except json.JSONDecodeError:
                 continue
             if isinstance(payload, dict):
                 for key, value in payload.items():

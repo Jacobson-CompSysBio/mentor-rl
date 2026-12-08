@@ -8,10 +8,10 @@ import unittest
 from runtime.world_model import s2_13_corpus as corpus
 from runtime.world_model.s2_2_corpus import VariantUnavailable
 from runtime.world_model.s2_2_identity import load_registry_context
-from runtime.world_model.s2_13_evidence import CLAIM_VOCABULARY, FAMILY_CARDS, FAMILIES
+from runtime.world_model.s2_13_evidence import CLAIM_VOCABULARY
 from runtime.world_model.s2_13_sampling import fact_from_pair, select_facts
 from runtime.world_model.s2_graph_claims import CLAIM_VOCABULARY as GRAPH_CLAIMS
-from test_world_model_s2_13_sampling import fixture, SEED, PPI, COEX, BRAIN, CD4, BULK, SC
+from test_world_model_s2_13_sampling import fixture, SEED, PPI, BRAIN, CD4, BULK, SC
 
 
 ROOT = Path(__file__).resolve().parents[1]

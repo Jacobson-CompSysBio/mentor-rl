@@ -1,6 +1,5 @@
 """Check source degree unions and exact policy comparisons without registry caps."""
 
-from copy import deepcopy
 import unittest
 
 from runtime.world_model.s2_degrees import (

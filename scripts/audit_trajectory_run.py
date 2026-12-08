@@ -227,7 +227,7 @@ def _load_jsonl_objects(path: Path) -> list[dict[str, Any]]:
             if line.strip():
                 try:
                     payload = json.loads(line)
-                except Exception:
+                except json.JSONDecodeError:
                     continue
                 if isinstance(payload, dict):
                     rows.append(payload)

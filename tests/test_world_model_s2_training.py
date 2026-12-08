@@ -1,5 +1,4 @@
 """Check S2 current-turn masks, exposure accounting, and step validation timing."""
-from copy import deepcopy
 import importlib.util
 import json
 from pathlib import Path

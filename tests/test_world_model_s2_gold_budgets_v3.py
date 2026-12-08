@@ -1,7 +1,6 @@
 """Budget regressions with the local tokenizer; no evaluator or corpus bodies."""
 from copy import deepcopy
 import json
-from pathlib import Path
 
 import pytest
 

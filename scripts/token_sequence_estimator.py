@@ -5,8 +5,6 @@ import json
 import networkx as nx
 import pandas as pd
 import random
-import math
-import numpy as np
 
 seed = 42
 random.seed(seed)

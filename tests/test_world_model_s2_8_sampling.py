@@ -1,13 +1,12 @@
 """Check degree allocation against unfiltered full source populations."""
 
-from copy import deepcopy
 from itertools import combinations
 import unittest
 
 from runtime.world_model.s2_2_identity import RegistryContext
 from runtime.world_model.s2_3_corpus import gene_group
 from runtime.world_model.s2_8_sampling import fact_from_arguments, scope_schedule, select_facts
-from runtime.world_model.s2_corpus import SPLITS, canonical_json
+from runtime.world_model.s2_corpus import SPLITS
 from runtime.world_model.s2_degrees import DegreeIndex
 from runtime.world_model.s2_sources import GraphView, LayerGraph
 

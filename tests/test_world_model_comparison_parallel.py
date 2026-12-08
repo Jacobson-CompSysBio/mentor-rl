@@ -16,7 +16,7 @@ from transformers import AutoConfig
 
 from scripts.world_model_comparison_parallel import (
     ParallelTopology, create_parallel_topology, gather_parameter, install_training_tp,
-    local_model_config, native_parameter_shape, parameter_kind, shard_parameter,
+    local_model_config, native_parameter_shape, shard_parameter,
     shard_training_tensor,
 )
 from scripts.world_model_s0_zero3 import configure_fine_tuning, enable_activation_checkpointing, model_loader, tiny_config

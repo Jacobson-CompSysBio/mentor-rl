@@ -1,6 +1,5 @@
 """Check visible shared-set proofs, native pages, and membership prerequisites."""
 
-from copy import deepcopy
 import unittest
 from unittest.mock import patch
 

@@ -4,7 +4,7 @@ from copy import deepcopy
 import unittest
 
 from runtime.world_model.s2_6_corpus import _global_observation
-from runtime.world_model.s2_9_evidence import collect, validate_subgraph_observation
+from runtime.world_model.s2_9_evidence import collect
 from runtime.world_model.s2_multiplex import EvidenceError
 from runtime.world_model.s2_neighbors import NeighborRuntime
 from runtime.world_model.s2_nodes_by_layer import NodesByLayerRuntime

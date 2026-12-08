@@ -6,7 +6,7 @@ checks the published bytes, not in-memory constructor results. Git refs retain
 implementation pins when later compatible adapters extend shared builders.
 """
 import argparse
-from collections import Counter,defaultdict
+from collections import Counter
 from functools import lru_cache
 import hashlib
 import importlib

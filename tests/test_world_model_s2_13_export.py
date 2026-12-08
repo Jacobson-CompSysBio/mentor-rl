@@ -3,7 +3,6 @@
 import ast
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -11,7 +10,7 @@ from runtime.world_model.s2_2_identity import RegistryContext
 from runtime.world_model.s2_13_export import (
     _claim_questions, _fact_key, _feature_keys, _implementation_paths, _semantic_panel, build_corpus,
 )
-from runtime.world_model.s2_13_evidence import CLAIM_VOCABULARY, FAMILIES
+from runtime.world_model.s2_13_evidence import CLAIM_VOCABULARY
 from runtime.world_model.s2_13_sampling import fact_from_pair
 from runtime.world_model.s2_sources import GraphView, LayerGraph
 from runtime.world_model.s2_subgraphs import SubgraphIndex

@@ -2,7 +2,6 @@
 from copy import deepcopy
 import hashlib
 import fcntl
-import json
 from pathlib import Path
 from types import SimpleNamespace
 

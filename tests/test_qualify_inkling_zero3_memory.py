@@ -1,14 +1,13 @@
 """CPU math and configuration checks for the native-size GPU qualification."""
 
 from copy import deepcopy
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import torch
 
 from scripts.qualify_inkling_zero3_memory import (
-    GIB, NATIVE_SHAPE, allocator_statistics, local_master_samples, make_layer,
+    GIB, allocator_statistics, local_master_samples, make_layer,
     qualification_config, routed_experts, tensor_bytes,
 )
 from scripts.world_model_s0_zero3 import ROOT, load_matrix

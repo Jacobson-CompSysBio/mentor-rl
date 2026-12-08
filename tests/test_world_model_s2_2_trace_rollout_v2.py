@@ -3,7 +3,6 @@
 import ast
 from copy import deepcopy
 from dataclasses import asdict
-import hashlib
 import json
 from pathlib import Path
 
@@ -267,5 +266,3 @@ def test_independent_checker_does_not_import_producer_or_renderer():
     tree = ast.parse((ROOT / 'runtime/world_model/s2_2_trace_validation_v2.py').read_text())
     imported = [node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]
     assert not any(name and ('rollout' in name or 'render' in name or name == 's2_trace_policy_v2') for name in imported)
-
-

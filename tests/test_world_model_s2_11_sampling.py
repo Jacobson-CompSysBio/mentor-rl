@@ -1,6 +1,5 @@
 """Check finite full-layer path samples, real hop strata, and fixed query splits."""
 
-from collections import Counter
 from dataclasses import asdict
 from types import SimpleNamespace
 import unittest

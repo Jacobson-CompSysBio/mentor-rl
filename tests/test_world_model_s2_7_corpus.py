@@ -6,7 +6,6 @@ from pathlib import Path
 import unittest
 
 from runtime.world_model import s2_7_corpus as corpus
-from runtime.world_model.s2_2_corpus import VariantUnavailable
 from runtime.world_model.s2_2_identity import RegistryContext
 from runtime.world_model.s2_3_corpus import gene_group
 from runtime.world_model.s2_7_sampling import fact_from_queries

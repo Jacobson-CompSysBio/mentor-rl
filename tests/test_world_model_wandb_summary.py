@@ -1,7 +1,6 @@
 """Bound training curves and evaluation summaries without losing local detail."""
 
 from copy import deepcopy
-import json
 import sys
 from types import SimpleNamespace
 

@@ -1,9 +1,8 @@
 """Check native pair strata, qualified contrasts, and fixed pair splits."""
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from dataclasses import asdict
 from functools import lru_cache
-import json
 import os
 from pathlib import Path
 import subprocess

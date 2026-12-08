@@ -1,12 +1,10 @@
 """Check membership traces against explicit inventories and visible evidence."""
 
 from collections import defaultdict
-from copy import deepcopy
 import json
 from pathlib import Path
 import unittest
 
-from runtime.world_model.s2_2_corpus import VariantUnavailable
 from runtime.world_model.s2_2_identity import RegistryContext
 from runtime.world_model.s2_3_corpus import gene_group
 from runtime.world_model.s2_5_corpus import (

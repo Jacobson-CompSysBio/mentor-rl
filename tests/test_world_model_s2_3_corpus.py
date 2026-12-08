@@ -1,7 +1,6 @@
 """Independent S2.3 checks over explicit small native neighbor fixtures."""
 
 from collections import defaultdict
-from copy import deepcopy
 import json
 from pathlib import Path
 import unittest
