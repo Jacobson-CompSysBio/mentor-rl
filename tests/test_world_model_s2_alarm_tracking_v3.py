@@ -38,7 +38,7 @@ def test_publish_joins_the_training_run_as_a_secondary_writer(tmp_path, monkeypa
     def initialize(**kwargs):
         starts.append(kwargs)
         return SimpleNamespace(define_metric=lambda *a, **k: None, log=logged.append,
-                               finish=lambda: finished.append(True))
+                               finish=lambda **k: finished.append(k))
     monkeypatch.setitem(sys.modules, 'wandb', SimpleNamespace(init=initialize, Settings=lambda **k: k))
     monkeypatch.setitem(sys.modules, 'dotenv', SimpleNamespace(load_dotenv=lambda *a, **k: None))
     path = tmp_path / 'metrics.json'
@@ -48,3 +48,40 @@ def test_publish_joins_the_training_run_as_a_secondary_writer(tmp_path, monkeypa
     assert start['id'] == 'training-run' and start['mode'] == 'shared'
     assert start['settings'] == {'x_primary': False, 'x_label': 'validation-alarm', 'x_update_finish_state': False}
     assert len(logged) == len(finished) == 1 and STEP in logged[0]
+    assert finished == [{'exit_code': 0}]
+
+
+@pytest.mark.parametrize('final', [False, True])
+@pytest.mark.parametrize('upload_fails', [False, True])
+def test_late_final_panel_closes_reopened_run_and_upload_failure_is_visible(tmp_path, monkeypatch, final, upload_fails):
+    # Shared-mode init reopens a run even after the trainer finished. A secondary
+    # finish leaves it running until heartbeat expiry; the final writer must close it.
+    server = {'state': 'finished', 'values': None}
+
+    def initialize(**kwargs):
+        server['state'] = 'running'
+
+        def log(values):
+            if upload_fails:
+                raise RuntimeError('upload failed')
+            server['values'] = values
+
+        def finish(*, exit_code):
+            if kwargs['settings']['x_primary'] and kwargs['settings']['x_update_finish_state']:
+                server['state'] = 'finished' if exit_code == 0 else 'failed'
+
+        return SimpleNamespace(define_metric=lambda *a, **k: None, log=log, finish=finish)
+
+    monkeypatch.setitem(sys.modules, 'wandb', SimpleNamespace(init=initialize, Settings=lambda **k: k))
+    monkeypatch.setitem(sys.modules, 'dotenv', SimpleNamespace(load_dotenv=lambda *a, **k: None))
+    path = tmp_path / 'metrics.json'
+    path.write_text(json.dumps(report(is_final=final)))
+    if upload_fails:
+        with pytest.raises(RuntimeError, match='upload failed'):
+            publish(path)
+        assert server['values'] is None
+    else:
+        publish(path)
+        assert server['values'] == tracking_values(report(is_final=final))
+    expected_state = ('failed' if upload_fails else 'finished') if final else 'running'
+    assert server['state'] == expected_state

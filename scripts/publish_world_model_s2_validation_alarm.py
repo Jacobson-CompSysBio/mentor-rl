@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Publish one validation-alarm panel's headline metrics into the training run's W&B run.
 
-The trainer opens its run in W&B shared mode as the primary writer. This process
-joins the same run ID as a secondary writer: it uploads no config or files and
-never changes the run's final state. Generation metrics plot against the training
-step of the snapshot they evaluate (`generation_global_step`), because a panel
-finishes a few hundred updates after its snapshot.
+The trainer opens its run in W&B shared mode as the primary writer. Intermediate
+panels join as secondary writers and leave its completion state alone. The final
+panel takes primary ownership and finishes the run: its snapshot is published
+only after training saves its completed exposure receipt. Otherwise a late
+secondary upload reopens the finished run and leaves it to time out as crashed.
+Generation metrics plot against the snapshot's `generation_global_step`, because
+a panel finishes a few hundred updates after its snapshot.
 
 Only the ten metrics in `tracking_values` are sent; the full per-family report
 stays in the alarm's local metrics.json. Prompts, targets and generations never
@@ -51,15 +53,18 @@ def publish(path, *, entity='jail-ai', project='mentor-sft'):
     from dotenv import load_dotenv
     import wandb
     load_dotenv(ROOT / '.env', override=False)
+    final = report.get('is_final') is True
     run = wandb.init(entity=entity, project=project, id=report['run_id'], mode='shared',
-                     settings=wandb.Settings(x_primary=False, x_label='validation-alarm',
-                                             x_update_finish_state=False))
+                     settings=wandb.Settings(x_primary=final, x_label='validation-alarm',
+                                             x_update_finish_state=final))
+    exit_code = 1
     try:
         run.define_metric(STEP, hidden=True)
         run.define_metric('generation/*', step_metric=STEP)
         run.log(values)
+        exit_code = 0
     finally:
-        run.finish()
+        run.finish(exit_code=exit_code)
 
 
 if __name__ == '__main__':
