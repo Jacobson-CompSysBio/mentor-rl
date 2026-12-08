@@ -1,0 +1,70 @@
+{
+  "commit": "273b6a8335adf27e2ab74a0020590b2e81f4f19a",
+  "branch": "fix/inkling-1024-qualification-20261203",
+  "source_receipt_sha256": "f074e72bb286f466af56c536a385bed6ee72c4b48b004ce43463b8026b526b24",
+  "replaces": "6057095",
+  "exclude_nodes": [
+    "frontier00916",
+    "frontier05310",
+    "frontier04979",
+    "frontier04765",
+    "frontier07291",
+    "frontier02204",
+    "frontier02856",
+    "frontier04772",
+    "frontier05054",
+    "frontier05392",
+    "frontier06060",
+    "frontier07730",
+    "frontier06558",
+    "frontier08617",
+    "frontier09044",
+    "frontier07112",
+    "frontier04397",
+    "frontier02451"
+  ],
+  "jobs": {
+    "s0_cache": {
+      "job_id": "6069468",
+      "matrix": "config/world_model_s0_model_comparison_inkling_1024.json",
+      "matrix_sha256": "0c149b758f6ac61de13e28487cc1da5066c8b4d394a813da83e3a29a18df398f",
+      "cache_key": "1aa261f568536e6239725f4e008ecf07738f0123b82b85d3194df42e9560dcf3",
+      "command": [
+        "sbatch",
+        "--parsable",
+        "--export=ALL",
+        "--cpus-per-task=16",
+        "--job-name=inkling1024_s0_cache_retry",
+        "--exclude=frontier00916,frontier05310,frontier04979,frontier04765,frontier07291,frontier02204,frontier02856,frontier04772,frontier05054,frontier05392,frontier06060,frontier07730,frontier06558,frontier08617,frontier09044,frontier07112,frontier04397,frontier02451",
+        "world_model_comparison_check.slurm"
+      ],
+      "submitted_at_utc": "2026-12-03T15:56:13.695394+00:00"
+    },
+    "native_qualification": {
+      "job_id": "6069471",
+      "nodes": 1024,
+      "ranks": 8192,
+      "hours": 4,
+      "method_id": "inkling-s0-full",
+      "dependency": "6069468",
+      "matrix_sha256": "0c149b758f6ac61de13e28487cc1da5066c8b4d394a813da83e3a29a18df398f",
+      "native_output_root": "data/world_model_v4/checkpoints/diagnostic_runs/inkling_tp8_dp1024_tp_adopt_20261203",
+      "evidence_directory": "diagnostics/model_comparison_production/native_qualification/inkling-s0-full/job-6069471",
+      "activation_checkpointing": "reentrant_with_routing_replay_v2",
+      "command": [
+        "sbatch",
+        "--parsable",
+        "--export=ALL",
+        "--nodes=1024",
+        "--ntasks=8192",
+        "--time=4:00:00",
+        "--job-name=inkling1024_native_qual_tp_adopt_retry",
+        "--exclude=frontier00916,frontier05310,frontier04979,frontier04765,frontier07291,frontier02204,frontier02856,frontier04772,frontier05054,frontier05392,frontier06060,frontier07730,frontier06558,frontier08617,frontier09044,frontier07112,frontier04397,frontier02451",
+        "--dependency=afterok:6069468",
+        "--kill-on-invalid-dep=yes",
+        "world_model_comparison_native_qualification.slurm"
+      ],
+      "submitted_at_utc": "2026-12-03T15:56:59+00:00"
+    }
+  }
+}

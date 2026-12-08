@@ -1,0 +1,38 @@
+{
+  "mode": "lora",
+  "qualification_job": "6070738",
+  "parent_run_id": "oss120b-plain-base-tokenizer-lora-r32-slurm-5768596",
+  "parent": {
+    "export": "/lustre/orion/syb111/proj-shared/Personal/krusepi/projects/llms/mentor-rl/launch_reports/s2_v6_from_s1_v10_20261203T183223Z/native_s1_v10_lora",
+    "export_sha256": "e6dd8fa47d127cec46b56dfc26c698cebc3ba2057bbc7ba73fb7ffe5b30d734c",
+    "validation_report": "/lustre/orion/syb111/proj-shared/Personal/krusepi/projects/llms/mentor-rl/diagnostics/s2_training_preparation/parent_verification.json",
+    "validation_sha256": "69fec8118d158ea727c9fc268cb59f1029ca4e46de0eeb1105291ea86324775a"
+  },
+  "source_commit": "3488a4fb72661de3087f3a9720c9a13a6b637bdf",
+  "matrix": {
+    "path": "launch_reports/s2_v6_from_s1_v10_20261203T183223Z/comparison.json",
+    "sha256": "3df2811d8a3a314fba603a85e79e60f5ef35976ecb05e9a66bff9b80de877ed8"
+  },
+  "qualification_command": [
+    "sbatch",
+    "--parsable",
+    "--hold",
+    "--nodes=184",
+    "--ntasks=1472",
+    "--ntasks-per-node=8",
+    "--gpus-per-node=8",
+    "--time=04:00:00",
+    "--job-name=s2v6_s1v10_lora_qual",
+    "--export=ALL",
+    "--exclude=frontier00916,frontier05310,frontier04979,frontier04765,frontier07291,frontier02204,frontier02856,frontier04772,frontier05054,frontier05392,frontier06060,frontier07730,frontier06558,frontier08617,frontier09044,frontier07112,frontier04397,frontier02451",
+    "/lustre/orion/syb111/proj-shared/Personal/krusepi/projects/llms/mentor-rl/world_model_comparison_native_qualification.slurm"
+  ],
+  "held": false,
+  "created_at_utc": "2026-12-03T18:34:25.572781+00:00",
+  "training_job": "6070739",
+  "plan": {
+    "path": "launch_reports/s2_v6_from_s1_v10_20261203T183223Z/lora_plan.json",
+    "sha256": "25ecab7029d9e23b4a3991233bf20e886b203c2adbba545ea9e2a4ac47b8b735"
+  },
+  "released": true
+}

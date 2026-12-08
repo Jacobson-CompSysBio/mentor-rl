@@ -1,0 +1,41 @@
+{
+  "parent_export": "/lustre/orion/syb111/proj-shared/Personal/krusepi/projects/llms/mentor-rl/launch_reports/s2_v6_from_s1_v10_20261203T183223Z/native_s1_v10_lora",
+  "parent_export_sha256": "e6dd8fa47d127cec46b56dfc26c698cebc3ba2057bbc7ba73fb7ffe5b30d734c",
+  "stage": "s1",
+  "model": "gpt_oss_120b",
+  "mode": "lora",
+  "method_id": "oss120b-s1-lora-r32",
+  "run_id": "oss120b-plain-base-tokenizer-lora-r32-slurm-5768596",
+  "tiny_model": false,
+  "validation": {
+    "path": "/lustre/orion/syb111/proj-shared/Personal/krusepi/projects/llms/mentor-rl/diagnostics/s2_training_preparation/parent_verification.json",
+    "sha256": "69fec8118d158ea727c9fc268cb59f1029ca4e46de0eeb1105291ea86324775a",
+    "source_report_sha256": "6e5b53edf32ca8d4ffa179feedca98159e24b4f27db121a9d299488008ad4066",
+    "gate": {
+      "checks": {
+        "network_used_false": true,
+        "structured_answer_accuracy": true
+      },
+      "details": {
+        "structured_answer_accuracy": {
+          "comparison": "point_estimate",
+          "correct": 6542,
+          "passed": true,
+          "rate": 0.9515636363636364,
+          "scope": "all_panel_rows",
+          "target": 0.95,
+          "total": 6875
+        }
+      },
+      "minimum_strict_rate": 1.0,
+      "minimum_target_rate": 0.95,
+      "observed_minimum_family_accuracy": 0.754,
+      "observed_minimum_source_trace_envelope_accuracy": 0.32432432432432434,
+      "passed": true,
+      "profile": "structured_95_v1",
+      "thresholds": {
+        "minimum_structured_answer_accuracy": 0.95
+      }
+    }
+  }
+}

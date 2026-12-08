@@ -1,0 +1,43 @@
+{
+  "commit": "2f07811ad4cd68f6d6670bd4d0fd0d0c0000e55d",
+  "branch": "inkling-tp8-dp1024",
+  "source_receipt_sha256": "0ae91eb0bab958dd881382904a7a05222121778e71789f903b32143c7196e19f",
+  "submitted_at_utc": "2026-12-01T16:01:32.348394+00:00",
+  "exclude_nodes": [
+    "frontier00916",
+    "frontier05310",
+    "frontier04979",
+    "frontier04765",
+    "frontier07291",
+    "frontier02204",
+    "frontier02856",
+    "frontier04772",
+    "frontier05054",
+    "frontier05392",
+    "frontier06060",
+    "frontier07730",
+    "frontier06558",
+    "frontier08617"
+  ],
+  "jobs": {
+    "s0_cache": {
+      "job_id": "6047888",
+      "matrix": "config/world_model_s0_model_comparison_inkling_1024.json",
+      "matrix_sha256": "aebfddcefdcc609eaa5642dfd0c994d5b1bb55772a06ba72b4d6681c1a1fd62a"
+    },
+    "s1_cache": {
+      "job_id": "6047889",
+      "matrix": "config/world_model_s1_model_comparison_inkling_1024.json",
+      "matrix_sha256": "003692686b2b916bab10d50bfa7621e8f694a3f5b7f60888b864d17272864875"
+    },
+    "native_qualification": {
+      "job_id": "6047890",
+      "nodes": 1024,
+      "ranks": 8192,
+      "hours": 4,
+      "dependency": "6047888",
+      "method_id": "inkling-s0-full",
+      "native_output_root": "data/world_model_v4/checkpoints/diagnostic_runs/inkling_tp8_dp1024_20261201"
+    }
+  }
+}

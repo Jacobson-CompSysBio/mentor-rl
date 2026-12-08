@@ -1,0 +1,6 @@
+world_model_s2_120b_training_v5_184n contract valid: 216 allocation nodes (184 training + 32 alarm), batch 184, 1243 updates.
+No GPU work or Slurm job ran.
+S2 submission receipt: /lustre/orion/syb111/proj-shared/Personal/krusepi/projects/llms/mentor-rl/data/world_model_v4/launch_reports/s2_v5_184n/prepared-20261130T211329.715582Z-3049876/preparation.json
+Queued S2 check 6042414 and CPU preparation 6042415.
+Queued S2 training + validation alarm job 6042418; config: config/world_model_s2_120b_training_v5_184n.json; receipt: /lustre/orion/syb111/proj-shared/Personal/krusepi/projects/llms/mentor-rl/data/world_model_v4/launch_reports/s2_v5_184n/prepared-20261130T211329.715582Z-3049876
+Final test evaluation is a separate step: world_model_s2_v4_eval.slurm. No test job was submitted.

@@ -1,0 +1,41 @@
+{
+  "schema_version": "mentor-rl-native-s1-lora-comparison-parent-v1",
+  "stage": "s1",
+  "model": "gpt_oss_120b",
+  "mode": "lora",
+  "method_id": "oss120b-s1-lora-r32",
+  "run_id": "oss120b-plain-base-tokenizer-lora-r32-slurm-5768596",
+  "lora": {
+    "rank": 32,
+    "alpha": 64,
+    "dropout": 0,
+    "targets": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj"
+    ]
+  },
+  "tiny_model": false,
+  "completed_training": true,
+  "execution_device": "rocm",
+  "native_training_config_sha256": "125fefe6c5be0260979adffc7054c79734fe51ea283f7a676556981f7b1eb677",
+  "native_checkpoint_identity_sha256": "1d56251c3b6adfa62c82611d425598f3775f07e5531f5b711995e1c0b84bd8b3",
+  "native_checkpoint": "/lustre/orion/syb111/proj-shared/Personal/krusepi/projects/llms/mentor-rl/data/world_model_v4/checkpoints/s1_v10_120b_32n/oss120b-plain-base-tokenizer-lora-r32/slurm-5768596",
+  "format": "peft",
+  "weight_layout": "peft_adapter",
+  "model_identity": {
+    "config_sha256": "8760a655ceb653e953eba13d8e0d68ba1dcb98b78a2444e155394643e5775fdb",
+    "index_sha256": "d0e10a3e2c523dc05bde5c6fc2235b5dd88e3f366329d3b97793ad4c6b854ab8"
+  },
+  "tokenizer_hashes": {
+    "chat_template.jinja": "9ad8adf1324b8eb902d6e70087f3184b1b9b345c453bbd3d38949c2f13205c1d",
+    "special_tokens_map.json": "8464cabd6eda239fe46ebf8ae63b46c417721784a961a022f6b59174a2cda0e2",
+    "tokenizer.json": "0614fe83cadab421296e664e1f48f4261fa8fef6e03e63bb75c20f38e37d07d3",
+    "tokenizer_config.json": "9279e942392b742d633c7adbb89ebe002c98399db8926a7af5125c726f404070"
+  },
+  "files": {
+    "adapter_config.json": "a16c4f48e8d1f0c6a8ee0f05c2c4acba56cdd74d5d5bd3f3318368192941c63a",
+    "adapter_model.safetensors": "b325f4bcedc987f0abf73374023481a7382742eef1ac080ffd354177173cc1ce"
+  }
+}

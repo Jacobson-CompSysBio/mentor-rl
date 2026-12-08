@@ -1,0 +1,39 @@
+{
+ "mode": "full",
+ "qualification_job": "6074430",
+ "parent_run_id": "oss120b-s1-full-train-6030951",
+ "parent": {
+  "export": "/lustre/orion/syb111/proj-shared/Personal/krusepi/projects/llms/mentor-rl/data/world_model_v4/checkpoints/s1_routing_recovery/20261129T174449Z/gpt/oss120b-s0-full/s1/training/export-checkpoint-step-000301",
+  "export_sha256": "a3c6d0b1f0e443a46a7d61972ba4c331fae6cac5256365255c2469381be5f265",
+  "validation_report": "/lustre/orion/syb111/proj-shared/Personal/krusepi/projects/llms/mentor-rl/data/world_model_v4/checkpoints/s1_routing_recovery/20261129T174449Z/gpt/oss120b-s0-full/s1/validation-s1/metrics.json",
+  "validation_sha256": "b09f48cecef29ce9e55ee29e4c4202ae1a6e96e748ea7530f9699f2fbcb57cca"
+ },
+ "source_commit": "b01aeebe973e7526bf638a987fc4d01092e15695",
+ "matrix": {
+  "path": "launch_reports/s2_v6_from_s1_v10_20261204T013003Z/comparison.json",
+  "sha256": "8c66bab2ade6c1a4d1507edc7d10da8573f02773b79b49cb8a708cb299f7f34f"
+ },
+ "qualification_command": [
+  "sbatch",
+  "--parsable",
+  "--hold",
+  "--nodes=184",
+  "--ntasks=1472",
+  "--ntasks-per-node=8",
+  "--gpus-per-node=8",
+  "--time=04:00:00",
+  "--job-name=s2v6_s1v10_full_qual",
+  "--export=ALL",
+  "--exclude=frontier00916,frontier05310,frontier04979,frontier04765,frontier07291,frontier02204,frontier02856,frontier04772,frontier05054,frontier05392,frontier06060,frontier07730,frontier06558,frontier08617,frontier09044,frontier07112,frontier04397,frontier02451,frontier00753,frontier00884,frontier01318,frontier01519,frontier01910,frontier01942,frontier01943,frontier02279,frontier02280,frontier02357,frontier03698,frontier06065,frontier06901,frontier07282,frontier07401,frontier07423,frontier07535,frontier01653,frontier01694,frontier07750",
+  "/lustre/orion/syb111/proj-shared/Personal/krusepi/projects/llms/mentor-rl/world_model_comparison_native_qualification.slurm"
+ ],
+ "held": false,
+ "created_at_utc": "2026-12-04T01:30:05.624001+00:00",
+ "training_job": "6074431",
+ "plan": {
+  "path": "launch_reports/s2_v6_from_s1_v10_20261204T013003Z/full_plan.json",
+  "sha256": "b8dd2ca16f7c8d3b51ca687713b8b1d20fc1e8b8385d66963c821f280b26a647"
+ },
+ "released": true,
+ "relaunch_of": "/lustre/orion/syb111/proj-shared/Personal/krusepi/projects/llms/mentor-rl/launch_reports/s2_v6_from_s1_v10_20261203T183223Z/full_submission.json"
+}

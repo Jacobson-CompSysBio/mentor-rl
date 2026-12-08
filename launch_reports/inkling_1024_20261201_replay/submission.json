@@ -1,0 +1,40 @@
+{
+  "commit": "1b996fa",
+  "branch": "inkling-tp8-dp1024",
+  "source_receipt_sha256": "f24416213f8f80cd5b9622040eb158fe5671ef50fbfbdd01b659bc07a6e049fb",
+  "submitted_at_utc": "2026-12-01T21:01:26.506815+00:00",
+  "exclude_nodes": [
+    "frontier00916",
+    "frontier05310",
+    "frontier04979",
+    "frontier04765",
+    "frontier07291",
+    "frontier02204",
+    "frontier02856",
+    "frontier04772",
+    "frontier05054",
+    "frontier05392",
+    "frontier06060",
+    "frontier07730",
+    "frontier06558",
+    "frontier08617",
+    "frontier09044",
+    "frontier07112"
+  ],
+  "replaces": {
+    "job_id": "6047890",
+    "failure": "Expert routing changed during activation recomputation (rank 7674, frontier09044, update 1)"
+  },
+  "jobs": {
+    "native_qualification": {
+      "job_id": "6050002",
+      "nodes": 1024,
+      "ranks": 8192,
+      "hours": 4,
+      "method_id": "inkling-s0-full",
+      "matrix_sha256": "0c149b758f6ac61de13e28487cc1da5066c8b4d394a813da83e3a29a18df398f",
+      "activation_checkpointing": "reentrant_with_routing_replay_v2",
+      "native_output_root": "data/world_model_v4/checkpoints/diagnostic_runs/inkling_tp8_dp1024_replay_20261201"
+    }
+  }
+}
