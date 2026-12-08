@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -69,6 +68,18 @@ def run_directory(plan, arm, stage):
 
 def selected_export(plan, arm, stage):
     return Path(json.loads((run_directory(plan, arm, stage) / "selection.json").read_text())["export_dir"])
+
+
+def validation_gate(plan, arm, stage):
+    """The validation evidence that opens this stage's sealed tests.
+
+    A user-approved gate override (world_model_comparison_handoff.py
+    create_gate_override) stands in for a complete validation report that
+    missed its gate; otherwise the report itself must pass.
+    """
+    directory = run_directory(plan, arm, stage)
+    override = directory / f"validation-{stage}-gate-override.json"
+    return override if override.is_file() else directory / f"validation-{stage}" / "report.json"
 
 
 def completed_training_export(training_directory, stage, method_id):
@@ -348,7 +359,7 @@ def submit_evaluation_allocation(plan_path, plan, arm, stage, *, split, evaluate
         RUN_CONFIG=str(matrix_path.resolve()), MATRIX_SHA256=file_sha256(matrix_path),
         STAGE=stage, METHOD_ID=spec["method_id"], EXPORT_DIR=str(export_dir), TRAINING_DIR="",
         SPLIT=split, EVALUATED_STAGE=evaluated_stage, OUTPUT_DIR=str(panel_dir.resolve()),
-        VALIDATION_REPORT=str((directory / f"validation-{stage}/report.json").resolve()) if split == "test" else "",
+        VALIDATION_REPORT=str(validation_gate(plan, arm, stage).resolve()) if split == "test" else "",
         NODES_PER_REPLICA=str(per_replica), REPLICAS=str(replicas),
         REPLICA_LIST=",".join(map(str, selected)) if indices is not None else "", RUN_SECONDS=str(seconds),
         SAMPLE_ROWS=str(sample["rows"]) if sample else "", SAMPLE_SEED=str(sample["seed"]) if sample else "",
@@ -720,7 +731,7 @@ def execute(plan_path, plan, arm, stage, action):
             "--split", split, "--output-dir", panel_dir,
             "--replicas", plan["evaluation"][spec["model"]]["replicas"]]
         if split != "validation":
-            arguments += ["--validation-report", directory / f"validation-{stage}" / "report.json"]
+            arguments += ["--validation-report", validation_gate(plan, arm, stage)]
             sample = test_sample(plan, spec, evaluated_stage)
             if sample is not None:
                 arguments += ["--sample-rows", sample["rows"], "--sample-seed", sample["seed"]]

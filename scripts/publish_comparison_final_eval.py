@@ -8,8 +8,10 @@ runs table compares arms on the same panel. Per-family and per-type detail
 stays in metrics.json and on the curriculum dashboard.
 
 The free-text summary is never scored here (AGENTS.md). S1 reports give
-structured-answer accuracy directly. S0's final_answer_exact compares only the
-parsed structured payload (status, result, continuation decision); its
+structured-answer accuracy directly, and S2 reports give structured_accuracy
+(status, result, continuation decision, provenance, blocked-reason presence,
+and the exact tool calls all correct). S0's final_answer_exact compares only
+the parsed structured payload (status, result, continuation decision); its
 explanation is scored separately and is left out.
 
 Only complete, non-diagnostic panels are published. The export directory must
@@ -41,6 +43,7 @@ RECEIPT = "wandb_final_eval.json"
 FIELDS = {
     "s0": ("final_answer", "valid_tool_trajectory", "exact_tool_argument"),
     "s1": ("structured_answer_accuracy", "valid_trajectory", "exact_tool_arguments"),
+    "s2": ("structured_accuracy", "valid_trajectory", "exact_tool_calls"),
 }
 
 
