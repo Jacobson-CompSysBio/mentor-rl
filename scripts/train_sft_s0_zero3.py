@@ -102,6 +102,7 @@ def code_identity():
     names = [
         "scripts/train_sft_s0_zero3.py", "scripts/world_model_s0_zero3.py",
         "scripts/s0_zero3_experts.py", "scripts/s2_moe_checkpointing.py",
+        "scripts/gpt_oss_memory_bounded.py",
         "scripts/world_model_s0_comparison.py",
         "runtime/world_model_training.py", "runtime/world_model/contract.py",
         "runtime/world_model_loss_metrics.py",
@@ -178,7 +179,8 @@ def reduce_loss_segment_metrics(totals, prefix, *, group=None):
     return result
 
 
-def evaluate(engine, rows, pad_token_id, rank, world, *, return_segments=False, group=None):
+def evaluate(engine, rows, pad_token_id, rank, world, *, return_segments=False, group=None,
+             loss_function=assistant_loss):
     import torch
     engine.eval()
     sums = torch.zeros(2, dtype=torch.float64, device=engine.device)
@@ -188,11 +190,11 @@ def evaluate(engine, rows, pad_token_id, rank, world, *, return_segments=False, 
             batch = collate([rows[index]], pad_token_id, engine.device, return_segments=return_segments)
             inputs, labels = batch[:2]
             if return_segments:
-                values, totals = assistant_loss(engine(**inputs, use_cache=False).logits, labels, segments=batch[2])
+                values, totals = loss_function(engine(**inputs, use_cache=False).logits, labels, segments=batch[2])
                 segment_totals.add_(totals, alpha=real)
                 value = values[0]
             else:
-                value = assistant_loss(engine(**inputs, use_cache=False).logits, labels)[0]
+                value = loss_function(engine(**inputs, use_cache=False).logits, labels)[0]
             sums[0] += value.double() * real
             sums[1] += real
     torch.distributed.all_reduce(sums, group=group)
@@ -452,6 +454,19 @@ def main():
             load_streamed_weights(model, model_path, rank, parallel=parallel)
     torch.manual_seed(seed)
     model = configure_fine_tuning(model, arm)
+    # S2 v6 rows reach 8K tokens. TP replicates attention, so HF's eager
+    # GPT-OSS attention holds several (64, T, T) tensors per layer, and the
+    # loss keeps fp32 copies of the (T, 201,088) logits: 38 GiB above baseline
+    # for one 8,167-token row, versus 8 GiB with the blockwise forms
+    # (diagnostics/s2_v6_lora_tp_divergence/mem_probe.py).
+    loss_function = assistant_loss
+    memory_policy = matrix["shared_settings"].get("gpt_oss_memory_policy")
+    if memory_policy is not None:
+        if memory_policy != "bounded_attention_and_loss_v1" or arm["model"] != "gpt_oss_120b":
+            raise ValueError(f"Unsupported GPT-OSS memory policy: {memory_policy}")
+        from scripts.gpt_oss_memory_bounded import bounded_assistant_loss, install_chunked_attention
+        install_chunked_attention()
+        loss_function = bounded_assistant_loss
     model._comparison_original_config = native_config
     if parallel is not None:
         from scripts.world_model_comparison_parallel import install_training_tp
@@ -574,7 +589,8 @@ def main():
     def validate_and_save(event):
         with measure_phase("validation"):
             validation_loss, segments = evaluate(engine, data["validation"], tokenizer.pad_token_id,
-                                                 dp_rank, dp_size, return_segments=True, group=dp_group)
+                                                 dp_rank, dp_size, return_segments=True, group=dp_group,
+                                                 loss_function=loss_function)
         record({"step": state["step"], "eval/loss": validation_loss,
                 "event": event, **segments})
         if state["best_validation_loss"] is None or validation_loss < state["best_validation_loss"]:
@@ -590,7 +606,8 @@ def main():
     if not args.resume_from_checkpoint:
         with measure_phase("initial_validation"):
             initial_loss, segments = evaluate(engine, data["validation"], tokenizer.pad_token_id,
-                                              dp_rank, dp_size, return_segments=True, group=dp_group)
+                                              dp_rank, dp_size, return_segments=True, group=dp_group,
+                                              loss_function=loss_function)
         record({"step": state["step"], "eval/loss": initial_loss,
                 "event": "validation_before_training", **segments})
     started = time.monotonic()
@@ -614,7 +631,7 @@ def main():
                     index = longest_indices[dp_rank]
                 inputs, labels, segments = collate([data["train"][index]], tokenizer.pad_token_id,
                                                    engine.device, return_segments=True)
-                values, totals = assistant_loss(engine(**inputs, use_cache=False).logits, labels, segments=segments)
+                values, totals = loss_function(engine(**inputs, use_cache=False).logits, labels, segments=segments)
                 loss = values.mean()
                 # The gradient's batch/real-row correction is not a token
                 # multiplicity. Count each true row once and exclude dummies.
