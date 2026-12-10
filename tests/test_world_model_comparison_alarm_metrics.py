@@ -42,7 +42,7 @@ def test_hash_selection_is_reproducible_and_is_not_first_id_selection(panels):
     expected = sorted(candidates, key=lambda key: (selection_rank(key, type_id), key))[:8]
     assert set(selected) == set(expected)
     assert set(selected) != set(sorted(candidates)[:8])
-    with pytest.raises(ValueError, match="validation only"):
+    with pytest.raises(ValueError, match="supported validation panel"):
         select_alarm_panel(type("TestPanel", (), {"split": "test", "stage": "s0"})())
 
 
