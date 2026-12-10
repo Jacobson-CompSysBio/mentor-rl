@@ -1,0 +1,239 @@
+{
+  "schema_version": "mentor-rl-dashboard-result-v1",
+  "source_report": {
+    "path": "data/world_model_v4/checkpoints/s3_v1/s3_v1_full_20261209T212506_f4e39b4/oss120b-s0-full/s3/test-s3/metrics.json",
+    "sha256": "9596275f4c416dedc3272900dfcac6e207f6303ede1505d951e74dbd57777cc2"
+  },
+  "history_policy": "retain_current_turn",
+  "stage": "s3",
+  "split": "test",
+  "train_run_id": "oss120b-s3-full-train-6137209",
+  "test_panel_id": "07c7ebdc559ad7b64317a5de50568357205b2abc973a1272ad68518b3bac2948",
+  "gate": {
+    "profile": "structured_95_v1",
+    "mode": "gate",
+    "minimum_structured_accuracy": 0.95,
+    "passed": true,
+    "checks": {
+      "structured_answer_accuracy": true,
+      "network_used_false": true,
+      "complete_coverage": true,
+      "promotion_eligible": true
+    }
+  },
+  "panel_identity": {
+    "answer_key_sha256": "28e21b7a442c55a0c9ae519fc080eced18fd9da0ed197fd7d191425da0ffaaa0",
+    "generation_config_sha256": "2950b2afb0cce6e68b35b9d91aee153c17e403aef8ed67efabe301c7132071b2"
+  },
+  "overall": {
+    "row_count": 1216,
+    "valid_trajectory_count": 1216,
+    "valid_trajectory_rate": 1.0,
+    "status_accuracy_count": 1216,
+    "status_accuracy_rate": 1.0,
+    "result_accuracy_count": 1178,
+    "result_accuracy_rate": 0.96875,
+    "continuation_decision_accuracy_count": 1216,
+    "continuation_decision_accuracy_rate": 1.0,
+    "provenance_accuracy_count": 1216,
+    "provenance_accuracy_rate": 1.0,
+    "blocked_reason_presence_accuracy_count": 1216,
+    "blocked_reason_presence_accuracy_rate": 1.0,
+    "exact_tool_calls_count": 1216,
+    "exact_tool_calls_rate": 1.0,
+    "structured_accuracy_count": 1178,
+    "structured_accuracy_rate": 0.96875
+  },
+  "cases": {
+    "S3.1.1": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.1.2": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.1.3": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.1.4": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.1.5": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.1.6": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.2.1": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.2.2": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.2.3": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.2.4": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.2.5": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.2.6": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.2.7": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.2.8": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.3.1": {
+      "row_count": 32,
+      "structured_accuracy_count": 31,
+      "structured_accuracy_rate": 0.96875
+    },
+    "S3.3.2": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.3.3": {
+      "row_count": 32,
+      "structured_accuracy_count": 26,
+      "structured_accuracy_rate": 0.8125
+    },
+    "S3.3.4": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.3.5": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.3.6": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.3.7": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.3.8": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.4.1": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.4.2": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.4.3": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.4.4": {
+      "row_count": 32,
+      "structured_accuracy_count": 28,
+      "structured_accuracy_rate": 0.875
+    },
+    "S3.4.5": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.4.6": {
+      "row_count": 32,
+      "structured_accuracy_count": 28,
+      "structured_accuracy_rate": 0.875
+    },
+    "S3.4.7": {
+      "row_count": 32,
+      "structured_accuracy_count": 29,
+      "structured_accuracy_rate": 0.90625
+    },
+    "S3.4.8": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.5.1": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.5.2": {
+      "row_count": 32,
+      "structured_accuracy_count": 31,
+      "structured_accuracy_rate": 0.96875
+    },
+    "S3.5.3": {
+      "row_count": 32,
+      "structured_accuracy_count": 13,
+      "structured_accuracy_rate": 0.40625
+    },
+    "S3.5.4": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.5.5": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.5.6": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.5.7": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    },
+    "S3.5.8": {
+      "row_count": 32,
+      "structured_accuracy_count": 32,
+      "structured_accuracy_rate": 1.0
+    }
+  }
+}
