@@ -1,0 +1,91 @@
+{
+  "passed": true,
+  "job_id": "6137208",
+  "method_id": "oss120b-s3-full",
+  "model": "gpt_oss_120b",
+  "mode": "full",
+  "stage": "s3",
+  "parent": {
+    "parent_export": "/lustre/orion/syb111/proj-shared/Personal/krusepi/projects/llms/mentor-rl/data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261204T013003Z/oss120b-s0-full/s2/training/export-checkpoint-step-000087",
+    "parent_export_sha256": "eb60fcb8f50c3ddb07c2b38d66150fcaad70fe0f2b166badf784acb609fdde54",
+    "stage": "s2",
+    "model": "gpt_oss_120b",
+    "mode": "full",
+    "method_id": "oss120b-s2-full",
+    "run_id": "oss120b-s2-full-train-6074431",
+    "tiny_model": false,
+    "validation": {
+      "path": "/lustre/orion/syb111/proj-shared/Personal/krusepi/projects/llms/mentor-rl/data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261204T013003Z/oss120b-s0-full/s2/validation-s2-gate-override.json",
+      "sha256": "4b0db5285090570756fde80d769efaf23ca664ca34039034172049f7803e0d97",
+      "source_report_sha256": "372933866306bd5836190dd0465ca344e8b9cd3e8704dfc1237b04f4629dfed1",
+      "gate": {
+        "profile": "structured_95_v1",
+        "mode": "gate",
+        "minimum_structured_accuracy": 0.95,
+        "passed": false,
+        "checks": {
+          "structured_answer_accuracy": false,
+          "network_used_false": true,
+          "complete_coverage": true,
+          "promotion_eligible": true
+        }
+      },
+      "gate_override": {
+        "overridden_checks": [
+          "structured_answer_accuracy"
+        ],
+        "approval": {
+          "approved_by": "user, in a Claude Code session",
+          "approved_on": "2026-12-07",
+          "reason": "Accept the S2 v6 full fine-tune's validation result of 89.42% structured accuracy (7,458/8,340, SE 0.34) as the S2 result although the structured_95_v1 gate requires 95%. Proceed to the sealed S2 test and the S0/S1 retention tests."
+        }
+      }
+    }
+  },
+  "snapshot": "/lustre/orion/syb111/proj-shared/Personal/krusepi/projects/llms/mentor-rl",
+  "snapshot_identity_sha256": "814f61fbffc0f775f9f5ca704b420d3e7fcd236cae8edfd7fb12751d32287444",
+  "source_receipt": "/lustre/orion/syb111/proj-shared/Personal/krusepi/projects/llms/mentor-rl/launch_reports/s3_v1_full_20261209T212506_f4e39b4/source_receipt.json",
+  "source_receipt_sha256": "814f61fbffc0f775f9f5ca704b420d3e7fcd236cae8edfd7fb12751d32287444",
+  "matrix_path": "/lustre/orion/syb111/proj-shared/Personal/krusepi/projects/llms/mentor-rl/config/world_model_s3_model_comparison.json",
+  "matrix_sha256": "625f78669ff1d6e32df8de8c3194999c9fd25bf2b8e76e5d0615221800279f87",
+  "code_sha256": {
+    "scripts/train_sft_s0_zero3.py": "d7ed94bc50944894875a09e893eb3bfca81b45ae3610756b34779791d72908e7",
+    "scripts/world_model_s0_zero3.py": "002b23345dbd4ddd83d77ca28b4e9c872d49f6b7211324d1ad79b44025fcf455",
+    "scripts/s0_zero3_experts.py": "f900848b5dda715808f1a506b011f0f3b14e5f7f5a59e7b2ed78001fc972de7e",
+    "scripts/s2_moe_checkpointing.py": "72734a06be3fce97d047dc3920bfd8a14ec4dbef2404c354a17392afcb43dbaa",
+    "scripts/gpt_oss_memory_bounded.py": "f20c3204e0e993be5f5e4c171ec888c7598f112dd4fb2fc09cd081f4ccc3fe2d",
+    "scripts/world_model_s0_comparison.py": "80672b867901633b3ac9fa19ae698b916fd23ff85e88bd321482de63e0534da3",
+    "runtime/world_model_training.py": "f0635dcd9ddb449f784c22b2885ea5faecc5900ab19b544b074bfae701d9ff60",
+    "runtime/world_model/contract.py": "7fd3d2f9478d6063d57c7002d845c6747a9a1a4b89aa2ff4645cfb77070809f8",
+    "runtime/world_model_loss_metrics.py": "9dfd177658bb7b44186db618095fe7439692916f208e598b00aa741fd84db3e8",
+    "runtime/world_model/contract.yaml": "f629c28de87a0440b40130d78614d4c5f65d55cd32e68b7bd144d09df81d9f0f",
+    "scripts/world_model_comparison_data.py": "d05fd0599a13c264113d0908e533b00180e4810e9e150308aa2270c0e1c044ad",
+    "scripts/world_model_comparison_handoff.py": "0e28194c8712e998f0b013b65f9a27f8c0ceb81beaf10e111515f3b3f829d24c",
+    "scripts/world_model_comparison_loss_segments.py": "f5798921bd25725accc9d88f60790d7170ab1dd7f7173923d08568c66b258551",
+    "scripts/world_model_comparison_runtime.py": "12a5976e92dc312c21e63587ef50fe776e9e5eda189f5ada5bd1eb94d94d5054",
+    "scripts/world_model_comparison_tracking.py": "775a0628767cf896828fc96b5518c0c367d53a5e18c89eca9edf718ea069962c",
+    "scripts/inkling_training_memory.py": "a7a86e6f6e782427f39ba547ac72fde8e0fe7282568e533ff8d70ed91bbdbe6a",
+    "scripts/inkling_zero3_fetch.py": "ec5b12952542e7acd067abde0faefd38cb3b3b99d6624e2ce986de28f602e9dc",
+    "scripts/world_model_comparison_parallel.py": "6b8ee58715789d2ddabcc8c35060c361cd2647088c600f7252fc14400e2dc76a",
+    "scripts/tp_ep_autograd.py": "96d91c7bee4b150ac9b07c9105446fd73a76905b5542e71443635d10ba5b62ce",
+    "runtime/world_model/s2_production_adapter.py": "3b9f849458e6de2a540a094a185b76fb27bf76e0c315aa80bee37032d6894429",
+    "runtime/world_model/s2_production_replay.py": "08eac931a3550dcacfb248ed5689d11a37e82171daf1b6d85fa03cf76be31465",
+    "runtime/world_model/s2_3_tokens.py": "de24e9535000d75c7fa3e579f4053b464116c415d539f7b58a6a8988ce4e02d9",
+    "runtime/world_model/s2_training_v3.py": "90e9009f5b577147ca47890c61f73b498d48f92f206866281751c999e2197a54",
+    "runtime/world_model/s2_training_v4.py": "684f1c34ba64caf875fdb6b42903612c30fc1adf1005f4ec67894e62748b4cfc"
+  },
+  "cache_key": "46efa23683cef8014d1170fd736d1db5579ca85bbeb660a6083a3c892ce9ad3e",
+  "cache_path": "/lustre/orion/syb111/proj-shared/Personal/krusepi/projects/llms/mentor-rl/data/world_model_v4/cache/s3_v1/gpt_oss_120b/46efa23683cef8014d1170fd736d1db5579ca85bbeb660a6083a3c892ce9ad3e",
+  "cache_manifest_sha256": "9512ee94d1086c86b5b785fffa391d0eb85eabf382b9a70b7a099ebf42389696",
+  "train_rows": 9728,
+  "validation_rows": 1216,
+  "global_batch_size": 184,
+  "tp_size": 8,
+  "dp_size": 184,
+  "world_size": 1472,
+  "epochs": 1,
+  "max_length": 8192,
+  "updates_per_epoch": 53,
+  "expected_full_updates": 53,
+  "verification_seconds": 187.60617828299291
+}
