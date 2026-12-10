@@ -319,7 +319,9 @@ stages:
       - version: v1
         model: gpt-oss-120b
         method: full fine-tune from S2 v6
-        note: Frontier training job 6135549 starts from the accepted S2 v6 checkpoint.
+        note: >-
+          Frontier training job 6136061 depends on native qualification 6136060
+          and initializes from the accepted S2 v6 checkpoint.
         report: null
     contract: config/corpora/s3_v1_release_receipt.json
     descriptions: dashboard/descriptions/S3.yaml
