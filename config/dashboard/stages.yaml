@@ -232,10 +232,12 @@ stages:
       - version: v6
         corpus_root: data/world_model_v4/corpora/s2_production_v6_8k
         summary: >-
-          Lattice production corpus with 15,920 training rows, 8,340 validation rows,
-          and 107 lattice-grounded protected behaviors. The frozen 24,965-row promotion
-          panel covers 379 cases and all 36 held-out networks. Model evaluation is pending.
-        gate_report: null
+          Lattice corpus with 15,920 training rows, 8,340 validation rows, and
+          107 protected behaviors. The GPT-OSS-120B full fine-tune scored
+          89.42% on validation and 90.47% on the sealed test (22,586 of 24,965).
+          Both scores were below the 95% gate. The validation result was accepted
+          on December 7, 2026, allowing the sealed evaluations to proceed.
+        gate_report: dashboard/results/s2_v6/gpt-oss-120b-full-test.json
     # The Models tab: each model trained on a corpus version, scored on that
     # version's panel. Pin every run; the first scored entry of a version is the
     # reference the others are compared with. report: null shows as pending.
@@ -263,28 +265,23 @@ stages:
         report: null
       - version: v6
         model: gpt-oss-120b
+        method: full fine-tune from S1 v10
+        note: >-
+          Training 6074431 completed 87 updates. Validation scored 7,458 of 8,340
+          (89.42%). The sealed S2 test scored 22,586 of 24,965 (90.47%).
+          The S1 retention test scored 6,766 of 6,875 (98.41%).
+        report: dashboard/results/s2_v6/gpt-oss-120b-full-test.json
+        validation_report: dashboard/results/s2_v6/gpt-oss-120b-full-validation.json
+        wandb: jail-ai/mentor-sft/oss120b-s2-full-train-6074431
+      - version: v6
+        model: gpt-oss-120b
         method: LoRA r32 from S1 v10
-        note: Training 6070739 is queued after qualification 6070738. The v6 corpus retains S1 v11 replay.
-        report: data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261203T183223Z/oss120b-s0-lora-r32/s2/test-s2/metrics.json
-        validation_report: data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261203T183223Z/oss120b-s0-lora-r32/s2/validation-s2/metrics.json
-        test_config: data/world_model_v4/corpora/s2_production_v6_8k_handoff/generation.json
-      - version: v6
-        model: gpt-oss-120b
-        method: Full fine-tune from S1 v10
-        note: Training 6070743 is queued after qualification 6070742. The v6 corpus retains S1 v11 replay.
-        report: data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261203T183223Z/oss120b-s0-full/s2/test-s2/metrics.json
-        validation_report: data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261203T183223Z/oss120b-s0-full/s2/validation-s2/metrics.json
-        test_config: data/world_model_v4/corpora/s2_production_v6_8k_handoff/generation.json
-      - version: v6
-        model: gpt-oss-120b
-        method: LoRA r32
-        note: The production corpus and promotion panel are available. The shared trainer needs a gate-passing S1 v11 LoRA export.
+        note: >-
+          Training 6074429 completed 87 updates. Validation scored 2,072 of 8,340
+          (24.84%), below the 95% gate. The sealed test stayed closed.
         report: null
-      - version: v6
-        model: gpt-oss-120b
-        method: full fine-tune
-        note: The production corpus and promotion panel are available. S1 v11 full qualification 6069682 is running, with S1 training and validation queued behind it.
-        report: null
+        validation_report: dashboard/results/s2_v6/gpt-oss-120b-lora-validation.json
+        wandb: jail-ai/mentor-sft/oss120b-s2-lora-r32-train-6074429
     # The S2 code and documents are on s2-dashboard, in the main checkout.
     # Each family has its own contract (manifest.json contract_routes).
     contract:
@@ -304,7 +301,29 @@ stages:
     descriptions: dashboard/descriptions/S2.yaml
     question_doc: ../mentor-rl/agents/world_model_v3_curriculum/S2-question-classes.md
 
-  - {stage: S3, status: planned}
+  - stage: S3
+    status: training
+    title: Paths and bridges
+    current: v1
+    versions:
+      - version: v1
+        corpus_root: data/world_model_v4/corpora/s3_v2
+        corpus_receipt: config/corpora/s3_v1_release_receipt.json
+        summary: >-
+          The first S3 release covers shortest paths, layer decomposition,
+          scope comparisons, and bridges between clades. Each of 38 subtypes
+          has 256 training, 32 validation, and 32 sealed test rows. The 9,728
+          training rows span 687 split-specific contexts.
+        gate_report: null
+    models:
+      - version: v1
+        model: gpt-oss-120b
+        method: full fine-tune from S2 v6
+        note: Frontier training job 6135549 starts from the accepted S2 v6 checkpoint.
+        report: null
+    contract: config/corpora/s3_v1_release_receipt.json
+    descriptions: dashboard/descriptions/S3.yaml
+
   - {stage: S4, status: planned}
   - {stage: S5, status: planned}
   - {stage: S6, status: planned}

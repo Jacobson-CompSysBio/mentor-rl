@@ -1,0 +1,50 @@
+{
+  "corpus_id": "s3_v2",
+  "lattice": {
+    "path": "data/runtime/full_brain_context_lattice/manifest.json",
+    "sha256": "df407586d9ed4c06c608e54bf684eb403bc49b485b7d0604389629985faadd36"
+  },
+  "registry": {
+    "path": "data/runtime/alias_registry/mygene_query_cache.json",
+    "sha256": "44f2fbcea56595caea5f59651532cfea50ce033296ce441e3b539a9f5859740c",
+    "ensembl_release": 116,
+    "gene_population": {
+      "path": "data/world_model_v4/source_foundations/s2_v5_full_brain/genes.jsonl",
+      "sha256": "ef6795e12bcbc2288c243e41a41cdcb099f33f918308cdbddb4ac4d4d0ca6a33"
+    }
+  },
+  "tokenizer_manifest": "data/world_model_v4/corpora/s2_production_v6_8k/manifest.json",
+  "gold_examples": {
+    "shared_memory/agents/s3_worked_examples.md": "4e9871375f0e495c3c596bd29819b064c8a3844eca147a77f3fcd1d9a0b73d02",
+    "shared_memory/agents/s3_bridge_review_examples.md": "69def6c6f88073d12d736992d64caaf02378f2ab0371fe622fd5c5994965b38b"
+  },
+  "dendrogram": {
+    "rwr_program": "/lustre/orion/syb114/proj-shared/Personal/smithkp/sandbox/rwr_hpc/build_test/apps/rwr/rwr_wrapper",
+    "rwr_sha256": "81ffa1b28b8744da37e4de7f006bafe3eefa0d966dbfd6a63ff406279e4e7643",
+    "rscript": "/lustre/orion/syb111/proj-shared/Environments/andes/mentor_pbdmpi/bin/Rscript",
+    "restart": 0.7,
+    "delta": 0.5,
+    "threshold": 1e-10,
+    "reduction": "geometric",
+    "distance": "spearman",
+    "linkage": "complete",
+    "rwr_direction": "native_undirected_walk_csr",
+    "shards": 96
+  },
+  "sampling": {
+    "seed": 20261209,
+    "split_buckets": {"train": 8, "validation": 1, "test": 1},
+    "rows_per_case": {"train": 256, "validation": 32, "test": 32},
+    "pen_layer_cap": 60,
+    "max_proposals_per_case": 24000,
+    "bridge_page_size": 6,
+    "clade_size": [2, 6]
+  },
+  "extends": {
+    "config": "config/corpora/s3_v1.json",
+    "manifest": "data/world_model_v4/corpora/s3_v1/manifest.json",
+    "sha256": "a6b0935ffe43c03405e21a6577b0b00d57f6560e4cb114372ce88420721acc0d",
+    "staging": "data/world_model_v4/diagnostics/s3_v1_build/cases",
+    "train_coverage_sha256": "1de7a986b20f291eb0e4f6aba4afce3a148ce5a65eb9a57dc4581d67362ff4f7"
+  }
+}

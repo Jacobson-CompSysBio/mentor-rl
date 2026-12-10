@@ -1,0 +1,548 @@
+\documentclass[thesis,letterpaper,12pt]{utthesis}
+% utthesis.cls loads hyperref with the pagebackref option, which pulls in the
+% backref package; biblatex refuses to load alongside it. Clearing the
+% loaded-package marker lets biblatex load normally. backref's hooks are
+% never invoked, since biblatex supplies its own bibliography machinery.
+\makeatletter
+\expandafter\let\csname ver@backref.sty\endcsname\relax
+\makeatother
+\usepackage{graphicx}
+\usepackage{biblatex}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{appendix}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath}
+
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+% Preserve thesis review notes in source without rendering them in the
+% standalone proposal.
+\newcommand{\comment}[1]{}
+
+\title{\textsc{Mentor-RL}: An Open-Weight Model for Mechanistic Interpretation}
+\author{Peter Kruse}
+\date{June 2026}
+
+\addbibresource{references.bib}
+
+\begin{document}
+\maketitle
+
+\section{Introduction}
+
+Mechanistic interpretation identifies relationships among molecular entities such as genes, proteins, and RNA. Systems biology studies their interactions to find \textit{modules}, or groups of functionally related entities, and characterize the mechanisms underlying their behavior~\cite{hartwell1999molecular, barabasi2004network}. Because these interactions span scales and regulatory layers, modern analysis uses multiplex networks with the same genes connected by different edge types~\cite{barabasi2011network, mucha2010community, de2013mathematical} and propagation methods such as random walk with restart (RWR) to identify functional neighborhoods~\cite{kohler2008walking, cowen2017network}. Such analyses support disease-mechanism discovery, drug-target prioritization, and polygenic-phenotype interpretation~\cite{menche2015uncovering}. These methods build on one another: iterative random forest constructs predictive networks from data~\cite{basu2018iterative,cliff2019high}, diffusion identifies functional neighborhoods within networks, and \textsc{Mentor}~\cite{mentor} organizes the resulting distances into a module hierarchy. Despite providing a structured view of the interactome, these methods still produce modules and candidate lists that are too large to explore systematically.
+
+Large language models (LLMs) can synthesize large amounts of information, and several techniques make them suitable for mechanistic exploration. Intermediate reasoning, such as chain-of-thought and tree-of-thoughts, improves reliability~\cite{wei2022chain,kojima2022large}, while external tool use provides deterministic verification and provenance~\cite{schick2023toolformer, yao2022react}. Applying explicit self-verification to these steps has been shown to further improve factuality~\cite{madaan2023selfrefine, shinn2023reflexion}. Applied to biology, such techniques have equipped models with gene-function embeddings~\cite{chen2025simple}, database-supported self-verifying pipelines~\cite{wang2025geneagent}, and multi-agent systems for mechanistic synthesis~\cite{mentor-ia, eubiota}. However, these systems reach that behavior by using frontier-model inference, so their cost grows with exploration length and reasoning depth. Furthermore, none are trained end-to-end as a policy over verifiable rewards.
+
+Reinforcement learning supplies the machinery to close the gap between frontier and open-weight models. Direct preference optimization (DPO) aligns a policy with pairwise judgments~\cite{christiano2017rlhf, ouyang2022instructgpt, dpo}, while policy-gradient methods such as proximal policy optimization and group relative policy optimization (GRPO) optimize scalar rewards over complete rollouts~\cite{schulman2017proximal, shao2024deepseekmath}. Verifiable rewards can elicit long-horizon reasoning~\cite{guo2025deepseek}, and related methods train tool-using agents for browsing, APIs, and multistep web tasks~\cite{nakano2021webgpt, qin2023toolllm, putta2024agent}. Although these methods have shown promise for a variety of use cases, they have not yet been applied to a policy grounded in network-derived biological targets.
+
+Current systems also treat networks as static objects to query and encode rather than learning the rules they obey, limiting generalization to new cell types, tissues, or diseases. Sequence models trained on synthetic tasks can instead form internal, causal models of a generating process and generalize to unseen states~\cite{othellogpt}. These compact, recurring rules can be parameterized by model weights, even though the large multiplex structures themselves are too large. Thus, it is possible for a language model to learn network structure while keeping biological edges, walk scores, and distances in a deterministic runtime. Learning such a world model also requires dense sampling of the generation process, since fixed templates over a single network can be satisfied through memorization.
+
+We therefore propose \textsc{Mentor-RL}, an open-weight model trained on a structured lattice of multiplex networks. In every context, relevant predictive expression network (PEN) layers define the gene universe, the remaining layers are induced on that universe, and all layers are stacked. Varying the cell type, tissue, or brain region changes the network while holding this construction rule fixed. This \textit{multiplex lattice} supplies the dense sampling that a single network cannot. Across contexts, the operator that maps layer composition to structure stays fixed. We expect hierarchies to differ across contexts; this divergence is biological signal, and recovering it tests whether the model learned the operator.
+
+However, a hierarchy alone cannot serve as the world model, because it is a lossy abstraction of the multiplex. Two clades far apart in a tree may still be joined by short, biologically supported paths through bridge nodes, which is why a signal such as drug-target enrichment can appear in distant branches but act through a single connected system. We therefore train the model on network structure itself, so it can reason about the cross-clade connectivity that hierarchy suppresses. The hierarchy is used to prioritize candidates, while the network is used to confirm them.
+
+This proposal pursues four objectives. First, we define an ontology-grounded multiplex lattice, serving as a training substrate for supervised fine-tuning (SFT). Next, we propose to train a world model on three structural views using typed, runtime-validated targets. After world model training, we plan to post-train an exploration agent via reinforcement learning with deterministic rewards. Finally, we will test the world model claim through two flagships: hierarchy generation for an unseen context, and projection of a seed neighborhood onto the hierarchy followed by network-connectivity recovery. We employ activation probes to test whether the recovered structure is causal. Together these objectives aim to make mechanistic discovery broader, faster, and more context-aware.
+
+\section{Proposed Methods}
+\subsection{Multiplex Lattice}\label{sec:ch4-lattice}
+In this section, we define the multiplex lattice that serves as the substrate for our mechanistic world model. The lattice comprises multiplex networks in which entities such as genes and proteins are nodes and their context-specific interactions are edges, with each interaction type being represented in a different layer. For each context, we take every available PEN layer and define its \textit{gene universe} as the union of genes contained in those layers. The remaining non-PEN layers are then \textit{induced} on that universe, restricting them to genes present in the PEN layers and the edges among them. Finally, all layers in the context are \textit{stacked} to form a multiplex network that captures multilayer interactions among genes. Thus, there is no single shared backbone across the lattice; even layers drawn from a common source become context-specific once induced. Two sampled points in the lattice may contain different nodes, edges, and therefore hierarchies. For the scope of this proposal, we build the lattice on the brain, for which we hold a pre-existing whole-brain multiplex assembled by the same rule. The brain multiplex combines PEN layers over the brain gene universe with a HumanNet V3 backbone~\cite{humannet} induced on it.
+
+The lattice comprises a tiered structure that captures the relationships between different contexts. We visualize an example brain multiplex lattice in Figure~\ref{fig:ch4-lattice}. Its most granular component is a single cell type, such as an excitatory neuron, inhibitory neuron, or glial cell, within one tissue of one region. Combining cell types yields a tissue-level multiplex; combining tissues yields a region-level multiplex such as the prefrontal cortex, hippocampus, or cerebellum; and combining regions builds up to the whole-brain multiplex described above. Every tier is therefore a multiplex in its own right, built by the same rule. These tiers do not form a strict tree, since a context can belong to more than one grouping at the tier above it. For example, an astrocyte in CA1 sits beneath both the all-cell-types node for CA1 and the astrocyte node for the hippocampus as a whole. Section~\ref{sec:ch4-ontology} formalizes the resulting structure. Disease networks for anxiety, suicide, and pan-substance-use-disorder are points in this same lattice, which makes transfer meaningful. A model that has learned the construction operator can be applied to diseases directly.
+
+\begin{figure}[tbp] \comment{is it possible to improve the figure by including icons that represent each context? I think that would be helpful, but not sure where to get them}
+    \centering
+    \includegraphics[width=\linewidth]{figures/pdf/figure-01-multiplex-lattice.pdf}
+    \caption[The multiplex lattice and its construction rule]{The multiplex lattice and its shared construction rule. Panel A gives a generic partial-order example. A cell-type-within-tissue context belongs to both its tissue context and its cell-type-across-region context. Panel B shows the construction at one coordinate. Active PEN layers define the gene universe, non-PEN layers are re-induced on that universe, and both layer sets are stacked into a distinct multiplex.}
+    \label{fig:ch4-lattice}
+\end{figure}
+
+Higher tiers are built by applying the same rule to a union of contexts. We take the union of the parts' gene universes, re-induce the non-PEN layers on it, and stack the parts' PEN layers on top. This process makes lattice sampling highly combinatorial, as changing a single PEN layer changes two things at once. The gene universe grows or shrinks, and the backbone is re-induced to match. A pair of multiplexes that differ by one layer therefore also differ by the backbone that the layer induces. Measuring the effect of a layer on its own requires holding the gene universe fixed, which we will test via controlled ablation. The lattice also holds far more combinations than we can build, so we note that tier counts and sampling rates are provisional until divergence validation shows how much contexts actually differ.
+
+\subsection{Context Ontology}\label{sec:ch4-ontology}
+To train \textsc{Mentor-RL} reproducibly, we define a \textit{context ontology} that specifies relationships among contexts. This ontology is supplied, versioned metadata that lets us name, version, and align the lattice with external sources. We use several grounded ontologies to define the context hierarchy. Anatomy is defined by UBERON~\cite{uberon}, while cell types are defined by the Cell Ontology~\cite{cellontology} and extended by the Provisional Cell Ontology~\cite{pcl} for transcriptomic brain types not yet represented in the Cell Ontology. Developmental stages are defined by HsapDv~\cite{hsapdv}, anatomy-to-cell-type mappings by the Human Reference Atlas~\cite{asctb}, and node metadata by the CELLxGENE schema~\cite{cellxgene}. Because the Human Reference Atlas covers the whole body, this paradigm can later extend beyond the brain.
+
+Contexts form a partial order instead of a tree because some cell types appear in multiple tissues and some tissues appear in multiple regions. We therefore define a \textit{join} operation, where the join of two contexts is the smallest context containing both. Joining two contexts produces the union multiplex described in Section~\ref{sec:ch4-lattice}, which links the ontology to the construction rule.
+
+We supply the ontology as input and do not store it in the model weights through training. Instead, the model is trained to navigate the ontology by returning a context's parents, children, siblings, joins, and distances. Because only terms change while the operators remain static across the lattice, we expect the model to generalize to unseen contexts.
+
+\subsection{Three Structural Views}\label{sec:ch4-views}
+To represent this ontology-based lattice structure as a training target, we define three equally weighted structural views of a multiplex network: bottom-up random-walk-with-restart lines-of-evidence (RWR-LOE) neighborhoods, top-down \textsc{Mentor-EV}-derived hierarchies, and cross-module network connectivity. Each view represents the same underlying multiplex with different biases.
+
+The RWR-LOE view is a bottom-up representation of a multiplex that captures the local topology around each node~\cite{kainer2025rwrtoolkit}. For each node in a given multiplex, we perform a random walk with restart over all layers of the multiplex, treating each layer as an independent line of evidence. The walk returns a probability distribution over all nodes in the network, with higher probabilities representing closer proximity to the seed. We then threshold the distribution using a geometric elbow, which cuts the score-versus-rank curve at its bend. The genes above the cutoff form a module of entities that are proximal to the seed over multiple lines of evidence. From RWR-LOE modules, we can learn several operator types, including rank and score lookup, rank comparison, and relations between modules.
+
+\textsc{Mentor-EV}-derived modules represent an alternative, top-down view of the multiplex. \textsc{Mentor-EV} applies \textsc{Mentor}~\cite{mentor} using every gene in the multiplex as a seed, so the resulting hierarchy spans the full gene universe, not a supplied gene set. To create \textsc{Mentor-EV} modules, we first use RWR to compute the probability distribution for each node in the multiplex. We then compute pairwise similarity between RWR vectors using Spearman correlation and subtract those correlations from one to construct a dissimilarity matrix over all nodes. Finally, hierarchical clustering produces a dendrogram in which leaves are genes and each internal node defines a \textit{clade}, the set of genes beneath it. Cutting the dendrogram at a given merge height produces a family of nested modules and controls their granularity. From \textsc{Mentor-EV} modules, we can learn several operator types, including module membership, module comparison, lowest common ancestors, and distance between modules.
+
+Every one of these targets is read from a single dendrogram. The structural targets are alignment-free and do not require two hierarchies to agree, although we compare derived divergence summaries across contexts. This is what makes the divergence described in Section~\ref{sec:ch4-lattice} trainable instead of an obstacle. Hierarchies differ across contexts, but each one supplies its own targets.
+
+However, RWR-LOE and \textsc{Mentor-EV} modules are both lossy abstractions of the underlying multiplex structure. Two clades on distant branches of the dendrogram may still be connected by short paths through a small number of bridge nodes, and a neighborhood cut at the elbow drops genes that remain reachable in a few hops. As such, we also include learnable network connectivity operators as a third view, which include cross-clade path recovery, connector and bridge node identification, path decomposition by supporting layer, and cohesion tested against a null. These operators allow the model to reason about the underlying multiplex structure and recover connectivity that is not captured by the other two views.
+
+\begin{figure}[tbp]
+    \centering
+    \includegraphics[width=\linewidth]{figures/pdf/figure-02-three-structural-views.pdf}
+    \caption[Three structural views derived from the same context multiplex]{Three structural views derived from the same context multiplex. RWR-LOE supplies bottom-up neighborhoods, \textsc{Mentor-EV} supplies top-down nested clades, and direct network operators recover paths and bridge nodes suppressed by either abstraction. The views are complementary targets, not interchangeable descriptions.}
+    \label{fig:ch4-three-views}
+\end{figure}
+
+\subsection{Stage 1: Multiplex World Model}\label{sec:ch4-stage1}
+In Stage 1, we train a world model to internalize the multiplex lattice by learning the operators that generate its structure. The model learns using a deterministic runtime that answers graph queries, so numeric results come from the runtime, while the model learns to reason about the operators that produce them. A ten-step curriculum introduces the operators in order, and every training example is generated and validated by the runtime. Stage 1 will produce the checkpoint that initializes agent training in Section~\ref{sec:ch4-stage2}.
+
+\subsubsection{Deterministic Runtime and Tool Contract}\label{sec:ch4-runtime}
+To make the lattice environment compatible with the training pipeline, we use a compiled native multiplex library exposed to Python through \texttt{ctypes} bindings~\cite{cpp}. Corpus construction, training, and optimization code are implemented in Python~\cite{python}, while graph storage and graph operations are handled by the runtime for efficiency on large multiplexes. Multiplex networks exist as raw binaries described by JSON manifests; this format is confined to native storage and execution. Model-facing tools instead accept structured biological requests and return compact, structured observations from the queried multiplex. The manifest carries the layer names, node metadata, and build metadata needed to load the graph.
+
+The runtime uses a set of optimized multiplex functions developed as part of the \textsc{Mentor}~\cite{mentor} and \textsc{Mentor-IA}~\cite{mentor-ia} projects, known as RWR++. Core operators include neighborhood retrieval, shortest-path search, random walk with restart on both monoplex and multiplex views, and subgraph induction. These operators provide the primary graph-facing actions available to the model.
+
+We structure graph tools as learnable, interpretable operators according to three rules. First, each tool accepts only biologically meaningful arguments, such as gene identifiers, layer names, and module identifiers. Thus, when learning to produce a tool call, the model reasons about the biology instead of the file system or command-line interface. Second, we defer numeric computation to the runtime; because tokenization makes precise floating-point values difficult for the model to produce, the model calls a tool to compute any required statistic. Third, we enforce determinism, so the same arguments, graph version, layer scope, and parameter version always return identical output. This enables tool-call caching and reproducible scoring.
+
+Runtime operators expose compact graph summaries and provenance metadata to the model instead of raw vectors or matrices. These observations record the relevant layer identity, operator parameters, and source information needed to trace the final interpretation back to the graph evidence used to construct it. To ensure consistency across serialized multiplex files, C++ runtime objects, Python wrappers, and logged training artifacts, all nodes are represented in a single canonical identifier space and all edges are referenced using deterministic, layer-aware identifiers. Table~\ref{tab:ch4-tools} lists the model-facing tool vocabulary used in the curriculum.
+
+\begin{table}[htb!]
+\centering
+\caption[Model-facing RWR++ tool vocabulary]{Model-facing RWR++ tool vocabulary. Related calls are grouped by function while preserving the tool names the model emits. The final column gives the curriculum step at which each group is introduced (Section~\ref{sec:ch4-curriculum}).}
+\label{tab:ch4-tools}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{0.29\textwidth} Y >{\raggedright\arraybackslash}p{0.175\textwidth} >{\centering\arraybackslash}p{0.055\textwidth}@{}}
+\toprule
+\textbf{Tools} & \textbf{Purpose} & \textbf{Primary inputs} & \textbf{Step} \\
+\midrule
+\texttt{get\_neighbors}; \texttt{induce\_subgraph}
+  & Direct neighbors of a gene and the edges induced within a gene set
+  & gene or gene set; layer scope & S2 \\
+\addlinespace
+\texttt{get\_gene\_layers}; \texttt{get\_nodes\_by\_layer}; \texttt{get\_layer\_stats}; \texttt{get\_component\_summary}
+  & Layer membership, presence of a set in a layer, per-layer statistics, and connected components
+  & genes; layer identifiers & S2 \\
+\addlinespace
+\texttt{shortest\_paths}; \texttt{get\_path\_layer\_counts}
+  & Shortest paths within and across layers, and the per-layer edge counts supporting a path
+  & source and target genes; path & S3 \\
+\addlinespace
+\texttt{rwr}; \texttt{rwr\_loe}
+  & Random-walk expansion from seeds, and leave-one-out relatedness with its elbow cutoff
+  & seed genes; query genes; \texttt{top\_k} & S4 \\
+\addlinespace
+\texttt{get\_rank}; \texttt{get\_distance}; \texttt{get\_spearman}; \texttt{get\_pearson}; \texttt{get\_dot\_similarity}
+  & Rank of a target gene from a seed, and pairwise distance or similarity under a stated metric
+  & source and target genes; metric & S4 \\
+\addlinespace
+\texttt{get\_rank\_vector\_summary}; \texttt{get\_encoding\_summary}
+  & Compact summaries of rank-vector and encoding outputs without exposing dense vectors
+  & seed or query genes; layer scope & S4 \\
+\addlinespace
+\texttt{get\_seed\_essentiality}; \texttt{get\_layer\_ablation}; \texttt{get\_node\_perturbation}
+  & Effect of removing a seed, a layer, or a node on the resulting neighborhood
+  & seed genes; layers; genes & S4, S6 \\
+\addlinespace
+\texttt{get\_clade}; \texttt{get\_lca}; \texttt{get\_subtree}; \texttt{get\_clade\_relations}
+  & Clade membership, lowest common ancestor of a gene pair, the subtree induced by a cut, and parent, child, and sibling relations
+  & clade or module identifier; gene pair; cut height & S5 \\
+\addlinespace
+\texttt{rwr\_netstats}
+  & Module and cohesion statistics, with an empirical $p$-value where applicable
+  & module identifiers; statistic; null size & S5, S6 \\
+\addlinespace
+\texttt{query\_mygene}; \texttt{enrich\_gene\_set}
+  & Gene annotation, and functional or module enrichment of a gene set
+  & query or gene set; \texttt{against}; thresholds & S7 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection{Supervised Curriculum}\label{sec:ch4-curriculum}
+To train the model to internalize the multiplex lattice, we design a supervised curriculum that teaches it to navigate the lattice and learn the operators that generate its structure. We divide training between closed-book and open-book examples. Closed-book examples are finite and stable rules that should be memorized by the model, such as layer tags, layer families, module identifiers, and direction conventions, while open-book examples cover unbounded items like continuous values and statistics, which should be read from the runtime. The same distinction extends to tool-call training, where the model learns to parse returned objects instead of restating them from memory. We intend for the model to learn the operators that generate structure, not the specific values they produce.
+
+Using these principles, we define a ten-step supervised training curriculum that gradually introduces more complex operators and tasks. Each stage builds on the previous one, starting with basic graph navigation and moving toward module comparison, path recovery, and enrichment analysis. We group similar stages in the prose; Table~\ref{tab:ch4-curriculum} presents the full curriculum.
+
+Curriculum stages S0--S3 focus on foundational graph-navigation operators. S0 covers Ensembl-to-symbol and symbol-to-Ensembl conversions and resolution of ambiguous symbols, which are necessary for all downstream tasks. S1 introduces the lattice coordinate system, teaching the model to navigate the multiplex structure, retrieve layer information, and interpret rankings and metrics. S2 covers atomic graph facts and negative examples, such as edge existence, neighbors, layer membership, and degree. S3 introduces path-based and cross-layer operators, including connector and bridge nodes.
+
+After foundational training, stages S4--S6 focus on the three structural views of the multiplex. S4 teaches the model to operate on bottom-up RWR-LOE neighborhoods, S5 trains it on top-down hierarchical modules, and S6 unifies these views through network connectivity. S5 also includes examples that teach correspondences between the RWR-LOE and \textsc{Mentor-EV} views, preventing them from being learned as unrelated skills.
+
+Stages S7 and S8 integrate the lattice structure by adding projection and enrichment tasks. S7 teaches the projection workflow, which combines the top-down and bottom-up views of the lattice. A projection neighborhood is selected, which can be a GWAS-derived candidate list, an RWR-LOE neighborhood around a single target, or any other relevant set of genes. The runtime then enriches that neighborhood against every level of the \textsc{Mentor-EV} hierarchy, yielding an enrichment score and significance value for each clade. High enrichment across several distant clades is evidence of a single connected system, not unrelated biological processes. This reinforces the idea that tree distance does not mean that clades are unrelated (Section~\ref{sec:ch4-views}). Therefore, recovering bridge nodes, short cross-clade paths, and their supporting layers is essential. S8 teaches composition and context-ontology navigation in open-book mode. Given a supplied partial order, the model returns a context's parents, children, and siblings, computes joins and ontology distances, and uses each join to name the corresponding union multiplex. It also learns to predict how neighborhoods, clades, and connectivity change when a layer is added or removed, which is crucial for understanding differences across sampled lattice points.
+
+Finally, S9 consolidates the curriculum by combining earlier stages and preparing the checkpoint for the multistep reasoning required in Stage 2. The model trains on tool-call construction, selection, parsing, provenance, and task refusal, all of which are necessary for the mechanistic agent (Section~\ref{sec:ch4-agent-loop}) to operate effectively in the multiplex lattice.
+
+The curriculum scales difficulty along several axes. We scale the lattice tier from single cell types to tissues, regions, and eventually the entire brain. Dendrogram cut height controls module size, progressing from coarse to fine-grained views of clades. We also scale operator complexity and book mode explicitly. To measure progress, we define task-specific gates that the model must pass before advancing to the next stage. All gates use held out question phrasings and graph regions for each family, as well as negative examples that measure abstention.
+
+\begin{table}[htb!]
+\centering
+\caption[The ten-stage supervised curriculum]{The ten-stage supervised curriculum. Book mode indicates whether targets are memorized (closed), read from supplied context (open), or produced by constructing and parsing a tool call. Data shares are provisional and will be reset once divergence validation establishes how strongly contexts differ across the lattice.}
+\label{tab:ch4-curriculum}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{0.03\textwidth} Y >{\raggedright\arraybackslash}p{0.075\textwidth} >{\centering\arraybackslash}p{0.055\textwidth} Y@{}}
+\toprule
+& \textbf{Focus} & \textbf{Book mode} & \textbf{Share} & \textbf{Gate} \\
+\midrule
+S0 & Entity normalization between symbols and Ensembl identifiers, including ambiguous symbols
+   & closed & 4\% & Near-perfect accuracy on held out identifiers, and correct deferral on ambiguous symbols \\
+\addlinespace
+S1 & Lattice coordinate system: layer tags and families, module identifiers, and direction conventions
+   & closed & 4\% & Near-perfect accuracy on held out tags and module identifiers \\
+\addlinespace
+S2 & Atomic graph facts: edge existence, neighbors, layer membership, degree and hubness, components, and calibration negatives
+   & open & 14\% & Per-family accuracy on held out graph regions and phrasings, and correct refusal on calibration negatives \\
+\addlinespace
+S3 & Paths and cross-layer routes, path decomposition by layer, and connector and bridge nodes
+   & open & 8\% & Path and bridge recovery on held out graph regions \\
+\addlinespace
+S4 & Bottom-up RWR-LOE neighborhoods: rank and score lookup, comparison, the elbow, leave-one-out support, and stability
+   & open, tool & 16\% & Recovery and comparison accuracy stratified by distractor band \\
+\addlinespace
+S5 & Top-down \textsc{Mentor-EV} hierarchy: clade membership, lowest common ancestor, subtree at a cut, and correspondence with RWR-LOE
+   & open & 16\% & Hierarchy-navigation accuracy across cut heights, and correct cross-source containment \\
+\addlinespace
+S6 & Cross-clade connectivity: short paths between distant clades, bridge nodes, layer support, and cohesion against a null
+   & open & 12\% & Cross-clade path recovery, and correct rejection of the false-separation reading \\
+\addlinespace
+S7 & The projection operation: select a seed neighborhood, enrich it against every hierarchy level, and return to the network
+   & open, tool & 12\% & Correct projection, connectivity recovery, and interpretation, scored separately \\
+\addlinespace
+S8 & Composition and lattice scaling: open-book context-ontology navigation, joins, distances, and structural changes when layers are added or removed
+   & open, tool & 8\% & Parent, child, and sibling set accuracy; join and ontology-distance accuracy; and correct structure on unions assembled from parts seen in training \\
+\addlinespace
+S9 & Tool-call consolidation: selection, argument construction, result parsing, provenance, and refusal of raw path arguments
+   & tool & 6\% & Schema-valid tool-call rate and correct parsing on held out tools and phrasings \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection{Corpus Generation and Validation}\label{sec:ch4-corpus}
+To build the training corpora for each curriculum stage, we generate questions procedurally from various points on the lattice. By sampling many contexts and layers, we allow the model to see each operator applied to many different networks, which encourages generalization. All targets have their ground truth produced by the deterministic runtime defined in Section~\ref{sec:ch4-runtime}, and examples are cached with their layer descriptor, metric, seed set, and graph version to ensure reproducibility. We freeze context, clade, and tuple assignments before generating training examples, then materialize each curriculum corpus on demand. Because assignments are frozen first, we can modify the sampling strategy or corpus volume without leaking information from the validation and test sets.
+
+Every answer field is checked against a deterministic runtime, which ensures that both training examples and model outputs are valid. The runtime checks items such as path existence, module membership, and mechanistic claims, composing these checks based on the requirements of a task type. Using deterministic validation for our training examples and inference outputs allows cheap and scalable evaluation of reasoning throughout the process.
+
+To provide sufficient training signal, our provisional lattice corpus includes 24 contexts and a full-brain multiplex. We expect to generate approximately 3 million supervised examples: roughly 10\% closed-book, 75\% open-book, and 15\% tool-call examples, totaling about 1.2 billion training tokens. This corpus can be expanded to additional context as lattices for them become available, which we discuss further in Section~\ref{sec:ch4-limits}. Cached ground truth, not text, dominates storage, with an estimated 2--4 terabytes across the 24 contexts. This provides a second reason to materialize corpora in curriculum order instead of all at once. These estimates are provisional and will be adjusted based on results at each curriculum stage.
+
+\subsubsection{Splits and Leakage Control}\label{sec:ch4-splits}
+Because contexts share genes, they also share edges, which creates a risk of leakage between training, validation, and test sets. To mitigate this risk, we hold out whole contexts, whole modules, and whole seed genes. Two to four of the 24 contexts will be held out entirely, so their hierarchies are never seen in training. Modules are held out by cutting the maximal subtrees at a chosen anchor height, since genes appear in every module above that height. All tuples sharing a seed gene go to the same split, and we limit the overlap between held out and training tuples. Additionally, each split is audited prior to training, allowing us to identify and remove any remaining leakage.
+
+Using this protocol, we can reduce the risk of leakage while keeping biological structure intact. Contexts still share backbone edges, which are by definition present in every context. Instead of removing these edges, we bound and report them.
+
+\subsection{Stage 2: Mechanistic Agent}\label{sec:ch4-stage2}
+After training \textsc{Mentor-RL} on all curriculum stages, we use the resulting checkpoint to initialize a mechanistic agent that explores the multiplex lattice and generates mechanistic interpretations. The agent is post-trained through preference optimization and reinforcement learning on long-horizon reasoning tasks. We formalize the agent loop and structured state in Section~\ref{sec:ch4-agent-loop} and describe the task cases, corpora, and reward design in Sections~\ref{sec:ch4-task-cases}--\ref{sec:ch4-reward}. Section~\ref{sec:ch4-training-pipeline} details the full training pipeline and curriculum.
+
+\subsubsection{Agent Loop and Structured State}\label{sec:ch4-agent-loop}
+We model mechanistic exploration as a sequential decision process executed by a single policy with an internal self-verification step. The loop begins when the user provides a query $q$ and optional evidence $e$, which may include free text, seed genes, or a multiplex. These initialize the working interpretation $I_0$ and the structured state $S_0$.
+
+Each step $t$ includes multiple actions. First, given the current decision context, the agent emits a textual reasoning step $r_t$, naming its current subgoal or thinking trace, together with an optional tool call $a_t$. The tool call is executed by the deterministic runtime $\varepsilon$ of Section~\ref{sec:ch4-runtime} to produce an observation $o_t$; when no call is made, the observation is empty. The same policy is then used for self-verification. Conditioned on the decision context and on its own reasoning, action, and observation, it updates the interpretation and state and emits a continuation decision $z_t$ of \texttt{continue}, \texttt{revise}, or \texttt{stop}. A decision of \texttt{revise} means the next iteration corrects the interpretation and state instead of extending them. One iteration is represented as
+\[
+r_t, a_t \sim \pi_{\theta}^{\mathrm{act}}(\cdot \mid D_t), \qquad
+o_t = \varepsilon(a_t), \qquad
+I_{t+1}, S_{t+1}, z_t \sim \pi_{\theta}^{\mathrm{verify}}(\cdot \mid r_t, a_t, o_t, D_t),
+\]
+where $D_t = (q, e, I_t, S_t)$ is the decision context and $\varepsilon(\varnothing) = \varnothing$ by convention. The actor and verifier are two prompting modes with the same weights, so biological vocabulary and tool-use competence learned in one mode transfer to the other. We acknowledge the risk that the verifier collapses into agreement with the actor, and will actively monitor this behavior during training. The loop repeats until the policy emits \texttt{stop} or the decision budget $T_{\max}$ is exhausted, and returns the pair $(I_T, S_T)$: a human-readable answer grounded in the accumulated evidence, and the machine-readable record used for scoring and provenance.
+
+\begin{figure}[tbp]
+    \centering
+    \includegraphics[width=\linewidth]{figures/pdf/figure-03-agent-loop.pdf}
+    \caption[One iteration of the act--tool--verify loop]{One iteration of the act--tool--verify loop. Actor and verifier modes share model weights, while the graph runtime remains deterministic. Verification produces synchronized human-readable and machine-readable views of the current hypothesis and a decision to continue, revise, or stop.}
+    \label{fig:ch4-agent-loop}
+\end{figure}
+
+At each step, the working interpretation holds the current mechanistic claim, the main evidence supporting that claim, any uncertainty, conflict, or alternative explanation, and the next subgoal the model is trying to resolve in a human-readable markdown format. The structured state stores the same hypothesis in a machine-readable form suitable for tool execution, reward computation, and provenance tracking. It contains:
+\begin{enumerate}
+    \item the user-provided anchors $(q, e)$,
+    \item the current status of the working hypothesis: unknown, partial, validated, multiple, or insufficient support, where insufficient support indicates abstention,
+    \item the current findings: predicted groups, enriched clades, paths with their supporting layers, and bridge nodes, depending on the task requirements,
+    \item the evidence and provenance collected so far,
+    \item the current predicted mechanistic labels, each tied to the evidence that supports it,
+    \item the tool-use counters recording total and invalid calls, and
+    \item the remaining budget and continuation state, with the termination signal recorded at the end of the trajectory.
+\end{enumerate}
+
+The findings that a task populates depend on the task type. Module tasks populate groups, while connectivity tasks populate paths, supporting layers, and bridge nodes, and projection tasks populate enriched clades together with the connectivity fields. Scoring depends only on the fields that are required by the metadata.
+
+To ground the agent's reasoning in evidence, we train three behaviors. The agent supports every claim with retrieved evidence, states its uncertainty explicitly, and abstains when support is weak. It uses the \textsc{Mentor-EV} dendrogram modules as an index and confirms its hypotheses on the network, following the multiview structure described in Section~\ref{sec:ch4-views}. It returns both a human-readable interpretation and a structured state for record-keeping. The reward function and training curriculum reinforce these behaviors.
+
+\subsubsection{Task Cases and Targets}\label{sec:ch4-task-cases}
+To train the agent, we define three categories of agent-training tasks that build on the lattice representation learned in Stage 1: module, connectivity, and projection tasks. Each has targets that provide deterministic rewards and support evaluation. These tasks combine to answer two kinds of questions. First, whether a set of genes forms a complete and coherent module, and second, how the modules connect to one another in the multiplex lattice. Each task type has targets that provide deterministic rewards and support evaluation.
+
+Module tasks fall into four cases: partial-group completion, mechanism explanation, group refinement, and recognition of no shared mechanism. In partial-group completion, the agent receives a module with some genes held out and must recover the complete module. In mechanism explanation, the agent receives a complete module and must identify its supporting mechanistic evidence without adding or removing genes. In group refinement, the agent receives a module with distractor genes and must remove them to recover a mechanistically coherent group. In the no-shared-mechanism case, the agent receives a conflict-free set that is not mechanistically coherent and must report that the evidence provides insufficient support for a shared mechanism.
+
+Connectivity tasks join the two module views through the network that underlies both. The agent is given two clades that are distant in the \textsc{Mentor-EV} hierarchy and identifies a short path between them, along with the layers that support that path. It also identifies any bridge nodes that connect the two modules and provides mechanistic evidence for their role. This task tests the agent's ability to reason about the underlying multiplex structure and recover connectivity that is not captured by the bottom-up or top-down views alone.
+
+Finally, we train the model on projection tasks, which require the agent to project a seed neighborhood onto the \textsc{Mentor-EV} hierarchy and identify the clades that are enriched for that neighborhood. Because the neighborhood was built by propagation over the network, enrichment landing in several distant clades indicates one connected system, not unrelated processes, and the agent reads it that way. It then recovers the bridge nodes and short paths that connect those clades and provides mechanistic evidence for their role. Projection tasks are scored on three targets separately: the projection itself, the connectivity recovered to support it, and the interpretation placed on that connectivity. A candidate passes only when all three clear, since a correct projection paired with a failed connectivity recovery is precisely the error that the network view exists to prevent.
+
+Each task family is used to organize training and scoring, but not the agent's behavior. The agent never receives a task-type label, but during training, the scorer knows which task is sampled and reads the corresponding structured state fields to compute rewards. At deployment, the agent answers the query with whichever operators the question requires.
+
+The agent curriculum culminates in the applied case, in which the projected seed is a drug target or a disease signal. Here the agent additionally applies directional and translational filtering. Directional filtering asks whether the candidate intervention opposes the disease-associated direction within a specific module instead of merely acting near it. Directionality comes from differential expression with respect to disease context, which is returned by the runtime. Translational filtering ranks surviving candidates based on multiple metrics. Evidence strength is computed from retrieved provenance, while adverse-event risk, brain penetration, feasibility, and testability are reported for expert review and do not enter the training reward.
+
+\begin{figure}[tbp]
+    \centering
+    \includegraphics[width=\linewidth]{figures/pdf/figure-05-projection-applied-case.pdf}
+    \caption[Projection and return to network]{Projection and return to network, with the applied drug-target or disease-signal extension. A seed neighborhood is enriched against the hierarchy; significant, potentially distant clades are then connected and interpreted on the multiplex. Directional and translational filters are applied only after this network confirmation.}
+    \label{fig:ch4-projection-applied}
+\end{figure}
+
+Module tasks use scorer-only membership targets drawn from RWR-LOE neighborhoods and \textsc{Mentor-EV} modules. Recovery and refinement target the complete module, explanation preserves the supplied module, and \texttt{none} has an empty target. Because these computational modules usually lack per-entry experimental annotations, explanations are scored against evidence retrieved during exploration, not a hidden biological label.
+
+The runtime supplies family-specific targets for connectivity and projection: optimal paths, connector and bridge nodes, and supporting layers for connectivity; and per-clade enrichment, cross-clade connectivity, and allowed or disallowed interpretations for projection. Any optimal path is accepted. All targets remain hidden from the agent, and evidence grounding is scored consistently across task families.
+
+\subsubsection{Task Corpora}\label{sec:ch4-corpora}
+We generate module tasks from top-down \textsc{Mentor-EV} modules and bottom-up RWR-LOE neighborhoods sampled across the lattice. For each module of size $n$, we deterministically materialize up to four instances: \texttt{explanation} uses the full module, \texttt{recovery} drops $k_{\text{drop}}$ genes, \texttt{refinement} adds $k_{\text{add}}$ distractors, and \texttt{none} constructs an unrelated pseudo-module with an empty target. Perturbation size increases with task difficulty and module size.
+
+The two module sources differ only in where distractors come from. For \textsc{Mentor-EV} modules, noise and \texttt{none} genes are drawn from difficulty-modulated \textit{dendrogram distance bands}, defined by walking up the module's ancestry in the tree, so that difficulty controls how topologically close the distractors are to the module. For RWR-LOE modules we substitute rank bands, drawing from ranks just beyond, moderately beyond, or far beyond the seed's elbow cutoff. In both cases \texttt{none} genes are additionally constrained to be conflict-free, so that the sampled genes do not form a coherent module of their own, and all selection is deterministic given a fixed seed, making the corpus reproducible. Module-size bins are assigned after construction from the realized module sizes, and all splits follow the protocol of Section~\ref{sec:ch4-splits}.
+
+Connectivity instances pair sampled clades at specified tree distances; projection instances sample a seed neighborhood from the sources in Section~\ref{sec:ch4-curriculum}, with difficulty set by how far apart the enriched clades fall in the hierarchy. The runtime then materializes the path, layer support, enrichment, and connectivity targets defined in Section~\ref{sec:ch4-task-cases}.
+
+\subsubsection{Trajectory Generation}\label{sec:ch4-traj-gen}
+Trajectories for reinforcement learning and preference optimization are generated by shared-prefix branch exploration. At each decision point, the policy proposes several candidate continuations from the same state, the runtime executes any valid tool calls among them, and the resulting branches are scored against one another. One branch is retained as the trajectory, while eligible alternatives become material for preference pairs. The procedure is described below.
+
+Given a sampled task and initialized state, we sample multiple action candidates $(r_{t,i}, a_{t,i})$ from the current decision context $D_t$ and execute valid tool calls in the deterministic graph runtime. To ensure that candidates with the same prefix explore distinct regions of the action space, we adapt verbalized sampling to the visible task framing~\cite{zhang2025verbalized}. For example, a query asking the agent to recover missing members biases candidates toward random-walk expansion, neighborhood expansion, subgraph validation, or a direct decision. Framing affects which actions are explored while the underlying preference rewards do not vary. When a sampling round for recovery or refinement fails to produce valid tool calls, we issue a tool-coverage retry that requires a valid graph operator whenever one can be formed, preventing the branch pool from degenerating into tool-free continuations. Conditioned on each candidate action and observation, the same policy samples multiple verification candidates, yielding a tree of candidate next states rooted at a shared prefix. Figure~\ref{fig:ch4-shared-prefix} visualizes this branching scheme.
+
+\begin{figure}[tbp]
+    \centering
+    \includegraphics[width=\linewidth]{figures/pdf/figure-06-shared-prefix-preferences.pdf}
+    \caption[Shared-prefix branch exploration and DPO preference construction]{Shared-prefix branch exploration and DPO preference construction. Candidate actions and verifier updates are compared only after the same decision context. Task-quality selection chooses the retained continuation; eligible lower-scoring branches from that pool become dispreferred continuations when the normalized margin exceeds $\tau$.}
+    \label{fig:ch4-shared-prefix}
+\end{figure}
+
+Each candidate branch is assigned a deterministic local score computed from the structured state, runtime outputs, and hidden targets for its task family. These local scores are used to rank same-prefix candidates and mine DPO preference pairs against that selection. Because several branches tie frequently or fall within a small margin of each other, continuation selection accepts any candidate within a margin $\epsilon$ of the best normalized score. Ties between candidates are broken with task-specific heuristics, such as prompted seed-gene retention and tool-supported evidence, which favor well-grounded candidates over those that score highly by chance. We defer the formal score definitions to Section~\ref{sec:ch4-reward}.
+
+The preferred candidate is the branch selected as the trajectory continuation, not the strict score maximizer, since selection resolves near-ties using task-specific heuristics and therefore reflects the move judged best for the task. Candidates within a margin $\tau$ of the selected branch are discarded so that no pair is built from a near tie, and the remainder form the dispreferred pool. From that pool we draw examples across \texttt{easy}, \texttt{medium}, and \texttt{hard} difficulty bins, taking the lowest, median, and highest scoring remaining candidates respectively. Each pair is stored with its bin, task type, decision step, scores, and margin, and the corpus is rebalanced across task types and bins so that training is not dominated by the categories that happen to yield the most informative pairs.
+
+Each retained trajectory is also logged as a sequence of turn records, from which we render short per-step findings and a final mechanistic summary. These become supervised examples and preference pairs for the training pipeline described in Section~\ref{sec:ch4-training-pipeline}.
+
+Model prompts carry a compact summary of the current state, so context does not grow as the trajectory lengthens. Each prompt supplies the current working interpretation, the relationship status, the predicted groups, the mechanistic labels tied to the evidence handles that support them, the tool and evidence counters, and the current observation. Prior observations are not appended, so prompt length stays bounded as trajectories grow, allowing for long-horizon exploration that is not limited by memory. The full evidence payloads are retained in the logged trajectory artifacts, where they remain available for scoring, audit, preference-pair mining, and expert review.
+
+We provide several query modes and evidence types to represent the diversity of real-world inputs. During training, we sample queries from task-specific templates paraphrased by an open-weight model to ensure linguistic diversity. The agent receives either minimal evidence, consisting only of the query and associated seed genes, or graph-supported evidence, which includes a relevant multiplex subgraph. At inference time, the agent receives a natural-language query with optional graph or seed evidence. However, it does not see the task-type label, the true relationship status, or the hidden targets, which are reserved for scoring and trajectory generation.
+
+We define a three-stage curriculum for the mechanistic agent, which gradually increases in task complexity and trajectory length. The first stage focuses on module tasks, where the agent learns to recover and refine modules from partial or noisy inputs. The second stage introduces connectivity tasks, where the agent identifies paths and bridge nodes between distant clades. The final stage focuses on projection tasks, where the agent projects neighborhoods onto the hierarchy and recovers mechanistic evidence for the resulting connections, synthesizing the skills learned in the previous stages. Each stage builds on the previous one, ensuring that the agent develops a comprehensive understanding of the multiplex structure and the mechanistic relationships within it.
+
+\subsubsection{Reward Design}\label{sec:ch4-reward}
+We define training-time scores over structured state transitions, deterministic runtime metadata, and hidden scorer-only targets specific to each task family; natural-language reasoning is not scored directly. This keeps scoring reproducible, machine-parseable, and scalable without relying on human judges during training. Every score has four shared components: schema compliance, task correctness, evidence-grounded mechanistic quality, and efficiency.
+
+Task correctness is computed the same way for all task types, but the underlying targets differ. Each family declares which findings in the structured state are scored and against which hidden target, and each declared component is scored by overlap with that target. For families with several scored components, we compute the task score as a weighted mean, so $q^{\mathrm{task}}(S) \in [0,1]$ regardless of family.
+
+Because DPO compares continuations after the same prefix, we score a candidate branch $b$ by its change in task correctness and mechanistic quality:
+
+\begin{equation}\label{eq:ch4-local-reward}
+    s^{\mathrm{local}}_{t,b}
+    = w_s s^{\mathrm{schema}}_{t,b}
+    + w_q \Delta q^{\mathrm{task}}_{t,b}
+    + w_m \Delta m_{t,b}
+    - w_e p^{\mathrm{call}}_{t,b}
+    - p^{\mathrm{guard}}_{t,b}.
+\end{equation}
+
+Here, $q^{\mathrm{task}}(S)\in[0,1]$ is the correctness score associated with the sampled task family, $\Delta q^{\mathrm{task}}_{t,b}$ is the difference between $q^{\mathrm{task}}$ at $t$ and $t+1$, and $\Delta m_{t,b}$ is the difference between the mechanistic quality at $t$ and $t+1$. The schema term is equal to one only when the candidate state and any tool request satisfy their typed validators. The guard penalty covers task-incompatible behavior and varies by task family. For module tasks, an \texttt{explanation} branch is penalized for removing members from a module that is already complete. Across all families, mechanistic improvement is clamped to be non-positive whenever a branch degrades task correctness.
+
+For recovery, refinement, and explanation tasks, task correctness is the best match between any predicted group and the hidden module target $C$:
+
+\begin{equation*}
+    q^{\mathrm{module}}(S; C, C_{\mathrm{type}})
+    = \max_{G \in \mathcal{G}(S)}
+    \left[
+        \alpha J(G,C)+\beta P(G,C)+\gamma R(G,C)
+    \right],
+\end{equation*}
+
+where $\mathcal{G}(S)$ is the set of predicted groups in structured state $S$, with an empty group used when no prediction is present, and $J$, $P$, and $R$ representing the Jaccard similarity, precision, and recall of a predicted group against the target. The weights $\alpha$, $\beta$, and $\gamma$ sum to one and are set per task case: recovery upweights recall, refinement upweights precision, and explanation weights the three equally. Final values will be set during development. This formulation supports a multiple-groups state while retaining a single-module hidden target. For module tasks, $q^{\mathrm{module}}$ takes the role of $q^{\mathrm{task}}$ in Equation~\ref{eq:ch4-local-reward}.
+
+For a \texttt{none} task, the correctness score instead rewards calibrated abstention:
+
+\begin{equation}
+    q^{\mathrm{none}}(S)
+    =0.6\,\mathbf{1}[\mathrm{status}(S)=\texttt{insufficient\_support}]
+    +0.4\,\mathbf{1}[\mathcal{G}(S)=\varnothing],
+\end{equation}
+
+where $\mathrm{status}(S)$ is the hypothesis status of the structured state (Section~\ref{sec:ch4-agent-loop}) and $\mathbf{1}[\cdot]$ equals one when its condition holds and zero otherwise.
+
+Thus, \texttt{none} is an instantiation of the shared task-correctness term, not a separate reward pathway. The multiple-groups status remains a supported state, but it receives no separate score unless the corpus later materializes a corresponding task family.
+
+For connectivity tasks, $q^{\mathrm{conn}}$ combines path validity and optimality, connector and bridge-node recovery, and supporting-layer recovery. If $v_{\mathrm{path}}$ denotes the fraction of returned paths that are valid and optimally short, $B$ the returned connector and bridge nodes, and $L$ the returned supporting layers, then
+
+\begin{equation}
+    q^{\mathrm{conn}}(S)
+    =\eta_p v_{\mathrm{path}}(S)
+    +\eta_b J(B(S),B^*)
+    +\eta_l J(L(S),L^*),
+    \qquad \eta_p+\eta_b+\eta_l=1,
+\end{equation}
+
+with component weights $\eta_p$, $\eta_b$, and $\eta_l$ summing to one and set during development.
+
+Any optimal path is accepted. For projection tasks, the correctness score preserves the operation's three distinct targets:
+
+\begin{equation}
+    q^{\mathrm{proj}}(S)
+    =\eta_e q^{\mathrm{enrich}}(S)
+    +\eta_c q^{\mathrm{conn}}(S)
+    +\eta_i q^{\mathrm{interp}}(S),
+    \qquad \eta_e+\eta_c+\eta_i=1.
+\end{equation}
+
+The enrichment component scores significant clade recovery, where the runtime computes significance with a one-tailed Fisher exact test, and copied runtime values. The connectivity component scores the return to the network, and the interpretation component scores the structured allowed and disallowed readings. These components provide dense local feedback, but a completed projection passes only when all three clear their individual thresholds, which are set during development, so projection accuracy cannot compensate for failed connectivity recovery. Directional and translational fields in the applied case are scored within the structured interpretation component when present.
+
+We define mechanistic quality $m(S) \in [0,1]$ from the evidence the agent has retrieved. Each component measures the alignment between the mechanistic labels in the structured state and the evidence that supports them. Let $g$ denote grounding, or the fraction of asserted entities and labels that appear in retrieved observations. Let $n$ denote network support, or the fraction of asserted relationships confirmed in the multiplex in stated layers. Finally, let $c$ denote corroboration, or the fraction of claims supported by at least two independent sources among enrichment, annotation, and network. For a structured state that asserts mechanistic labels, we define
+
+\begin{equation*}
+    m^{\mathrm{claim}} = w_g\,g + w_n\,n + w_c\,c,
+\end{equation*}
+
+with weights summing to one and set during development. For an abstaining state, or one whose status is \texttt{insufficient\_support} (Section~\ref{sec:ch4-agent-loop}), we set $m^{\mathrm{abs}} = w_u\,u + w'_g\,g$, where $u$ is one minus the best corroboration available for any candidate claim, so withholding is rewarded in proportion to the weakness of the evidence. On a non-\texttt{none} task, this score is forced to zero when a target is recoverable, preventing unsupported abstention from earning mechanistic reward.
+
+The local efficiency term penalizes the fraction of a branch's tool calls that are invalid, scaled by a hyperparameter $\lambda_{\mathrm{inv}}$. A branch that makes no tool calls receives no penalty.
+
+Schema-invalid requests, exact duplicates, missing observations, and error observations count as invalid; a branch that makes no tool call receives no call penalty. Trajectory length is omitted locally because it is constant across same-prefix candidates and therefore cannot affect their DPO ranking.
+
+\subsubsection{Terminal Reward Decomposition for GRPO}\label{sec:ch4-terminal-reward}
+Unlike DPO, which compares local same-prefix branches, policy gradient methods require a scalar reward for a completed rollout. We therefore define a terminal reward over the final structured state and trajectory log:
+
+\begin{equation*}
+\begin{aligned}
+    R_T={}&w_s^T s_{\mathrm{schema}}^T
+    +w_q^T q_T^{\mathrm{task}}
+    +w_{\Delta q}^T\left(q_T^{\mathrm{task}}-q_0^{\mathrm{task}}\right) \\
+    &+w_m^T m_T
+    +w_{\Delta m}^T(m_T-m_0)
+    -w_e^T p_{\mathrm{eff}}^T.
+\end{aligned}
+\end{equation*}
+
+Here, $q_T^{\mathrm{task}}$ uses the same family-specific definition as local scoring, so absolute and cumulative correctness apply equally to module, \texttt{none}, connectivity, and projection tasks. The terminal mechanistic terms use the final evidence-grounded score and its change from initialization. Mechanistic credit is capped when the task-specific correctness gate fails, preventing a fluent interpretation from compensating for an incorrect module, path, or projection. The terminal schema score additionally requires a valid final state and a recorded termination mode, whether the agent stops voluntarily or exhausts its budget.
+
+The terminal efficiency penalty aggregates trajectory length and invalid tool use across the rollout:
+\begin{equation}\label{eq:ch4-terminal-eff}
+    p^{T}_{\mathrm{eff}}
+    =\lambda_1\frac{T}{T_{\max}}
+    +\lambda_2
+    \frac{\sum_{t=0}^{T-1}n^t_{\mathrm{inv}}}
+         {\max\!\left(1,\sum_{t=0}^{T-1}n^t_{\mathrm{call}}\right)}.
+\end{equation}
+
+The denominator convention makes the invalid-call term zero for a trajectory that makes no tool calls. The local score omits trajectory length because the same-prefix candidates have all reached the same point; complete rollouts, however, may vary in length, so the terminal reward penalizes verbosity through $T/T_{\max}$.
+
+The local scores above supply the preference signal for DPO, while the terminal reward supplies the scalar return optimized during GRPO.
+
+\subsection{Training Pipeline and Curriculum}\label{sec:ch4-training-pipeline}
+
+\begin{figure}[tbp]
+    \centering
+    \includegraphics[width=\linewidth]{figures/pdf/figure-07-training-pipeline.pdf}
+    \caption[The two-stage training pipeline]{The gated two-stage training pipeline. Stage 1 advances through supervised curriculum steps only after held out gates clear. Its checkpoint initializes trajectory generation and preference optimization in Stage 2, followed by online GRPO. Checkpoint evidence accumulates from structural evaluations through agent behavior and expert review.}
+    \label{fig:ch4-training-pipeline}
+\end{figure}
+
+We first train the policy with SFT using the curriculum in Section~\ref{sec:ch4-curriculum}. Training will run on OLCF's Frontier supercomputer~\cite{frontier}, with Slurm~\cite{slurm} for job scheduling, Hugging Face and TRL~\cite{trl} for optimization, DeepSpeed ZeRO-3~\cite{deepspeed} for model parallelism, Low-Rank Adaptation for parameter-efficient fine-tuning~\cite{hu2022lora}, and Weights \& Biases~\cite{wandb} for convergence tracking. We use gpt-oss-120b~\cite{gpt-oss} as the base policy and early-stopping to prevent overtraining.
+
+After SFT on all curriculum stages, the trajectory method in Section~\ref{sec:ch4-traj-gen} generates preference pairs scored by Section~\ref{sec:ch4-reward} to supply data for the next stage. The selected continuation is $c_t^+$, and eligible alternatives across the \texttt{easy}, \texttt{medium}, and \texttt{hard} bins supply $c_t^-$. DPO increases the likelihood of $c_t^+$ relative to $c_t^-$ under a frozen reference policy without a separate reward model~\cite{dpo}. We regenerate trajectories from updated checkpoints as training progresses.
+
+The DPO checkpoint then initializes GRPO for long-horizon exploration. Each rollout receives an advantage equal to its terminal reward standardized within its rollout group, removing the need for annotated trajectories or a learned value model~\cite{shao2024deepseekmath}. The DPO checkpoint remains the fixed reference policy, anchoring online exploration while GRPO promotes trajectories beyond the logged preference data.
+
+We monitor tool-use entropy, trajectory diversity, and the single-pass RWR shortcut, in which one expansion recovers much of a module without meaningful exploration. We monitor single-pass shortcuts because they can lead to task correctness without the multi-step reasoning that rewards are meant to encourage. If shortcuts emerge, we introduce adversarial modules or a diversity bonus; these monitors must clear before advancement.
+
+Each transition is gated. Stage 1 uses the per-step gates in Table~\ref{tab:ch4-curriculum}; DPO must improve module recovery and mechanistic grounding over SFT on held out splits; and GRPO must improve the flagship evaluations. Deployment additionally requires expert preference to rise across the base, SFT, DPO, and GRPO checkpoints under Section~\ref{sec:ch4-stage2-eval}.
+
+Difficulty scales throughout optimization. Stage 1 independently advances book mode, operator complexity, lattice tier, cut-height granularity, and distractor band over curriculum stages. DPO moves from \texttt{easy} to \texttt{hard} pairs and from module recovery and refinement to connectivity and projection. GRPO increases the horizon $T_{\max}$, realized module size, perturbation size, distractor proximity, and lattice tier up to higher-order brain combinations. Batches remain balanced across task types, difficulty bins, and both module sources.
+
+\subsection{Evaluation}\label{sec:ch4-eval}
+\subsubsection{Stage 1 Evaluation: World Model SFT}\label{sec:ch4-stage1-eval}
+Stage 1 advances through the gates in Table~\ref{tab:ch4-curriculum}, which are evaluated on held out data at each step. Two flagship evaluations then measure mechanistic reasoning. The first generates a hierarchy for a context held out from training, and the second projects a seed set onto that hierarchy, returning it to the network. For both flagships, we use probes and interventions to test whether the recovered structure is causal.
+
+In the first flagship, the model receives the active layers of an unseen context along with a query gene set, and it returns pairwise co-membership, lowest common ancestor depth, and a partition of the query gene set into clades. We score these results against a ground-truth dendrogram from the runtime. Because hierarchies diverge across contexts, this flagship tests whether the model has internalized the lattice structure.
+
+The second flagship follows the projection described in Section~\ref{sec:ch4-task-cases}. A seed neighborhood is selected, then enriched against the hierarchy, and the model recovers the paths and bridge nodes connecting significantly enriched clades. This flagship tests whether the model can unify multiplex views into a single interpretation.
+
+To test whether lattice operators are internalized, we use multilayer-perceptron \textit{probes}~\cite{alain2016understanding}, which are classifiers trained on hidden layer activations, to recover edge presence, layer membership, clade co-membership, and connector status. We then intervene on those activations and measure whether answers change, distinguishing causal structure from mere decodability. This is a gate rather than a diagnostic and is repeated under the lean-context condition without the full rank-vector legend. Table~\ref{tab:ch4-flagship-scoring} summarizes both flagships and the probe gate.
+
+\begin{table}[htb!]
+\centering
+\caption[Scoring for the Stage 1 flagships and probe gate]{Scoring for the Stage 1 flagships and the cross-cutting probe gate. Components are reported separately; projection passes only when projection, connectivity recovery, and interpretation all clear their thresholds.}
+\label{tab:ch4-flagship-scoring}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{0.20\textwidth} >{\raggedright\arraybackslash}p{0.20\textwidth} Y@{}}
+\toprule
+\textbf{Evaluation or gate} & \textbf{Component} & \textbf{Metric} \\
+\midrule
+Held-out context hierarchy generation
+  & Partition agreement & Adjusted Rand index~\cite{hubert1985comparing}, which measures agreement between two partitions corrected for chance occurrence \\
+\cmidrule(l){2-3}
+  & Clade co-membership & Same-clade accuracy over query gene pairs \\
+\cmidrule(l){2-3}
+  & Ancestry & Lowest common ancestor depth accuracy per gene pair \\
+\midrule
+Projection and return to network
+  & Projection & Jaccard of the predicted significant clades against the runtime enrichment, with per-clade score and $q$-value copy accuracy \\
+\cmidrule(l){2-3}
+  & Connectivity recovery & Jaccard of recovered connector and bridge nodes, path validity rate, and the fraction of recovered paths at optimal length \\
+\cmidrule(l){2-3}
+  & Interpretation & Accuracy of the connected-system reading, and the rate at which the disallowed reading that tree distance implies separation is asserted \\
+\midrule
+Probing and intervention gate
+  & Decodability & Probe classification accuracy for edge presence, layer membership, clade co-membership, and connector status \\
+\cmidrule(l){2-3}
+  & Causality & Change in the model's answer when the probed activation is modulated to flip its predicted value \\
+\cmidrule(l){2-3}
+  & Scaffold independence & Probe and interpretation accuracy retained under the lean context condition, without the full rank-vector legend \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection{Stage 2 Evaluation: Mechanistic Agent DPO and GRPO}\label{sec:ch4-stage2-eval}
+We will calculate evaluation metrics for Stage 2 by parsing the model's terminal structured state $S_T$, enabling scalable checkpoint evaluation. All evaluations will use a held out set of \textsc{Mentor-EV}- and RWR-LOE-derived modules from the brain lattice. We will measure module, enriched-clade, and cross-clade path recovery with Jaccard, precision, recall, and F1. Jaccard penalizes both missing and extra genes, precision and recall separate those error directions, and F1 provides a balanced summary. We will also report mechanistic-grounding quality to test whether claims align with the evidence retrieved by the model.
+
+We will report the weighted composite reward $R_T$, defined in Section~\ref{sec:ch4-reward}, to compare reward magnitude on validation and holdout splits. For the \texttt{none} task type, where $C = \varnothing$, we will parse $S_T$ for the terminal hypothesis status, $\mathrm{status}(S_T)$. In addition to global accuracy and reward, we will distinguish the two error directions: claiming that no mechanism exists for a related gene set (false negative) and fabricating a mechanism for unrelated entities (false positive). We will also report mean trajectory length, budget utilization, and invalid-tool-call rate, enabling comparison of holdout and validation efficiency under Equation~\ref{eq:ch4-terminal-eff}.
+
+We will stratify module-task results by module size, noise, task type, and module source to examine the effect of curriculum staging. We will also stratify by lattice tier and cut-height granularity to measure performance across regions of the lattice. Each axis will be divided into three discrete bins. We will also assess stability by re-running the runtime's enrichment and propagation on leave-one-out subsets of each seed set and reporting the mean Jaccard between the resulting supporting-evidence sets. These metrics will show how \textsc{Mentor-RL} performs as difficulty increases and task type changes; comparison by module source will reveal whether the model generalizes across construction methods or favors one module type.
+
+Alongside empirical validation, we will conduct blinded comparative evaluations of domain experts' model preferences. First, we will use an inter-model preference test to compare interpretation outputs from a panel of frontier and open-weight baselines. At present, these models would be \textsc{Mentor-RL}, GPT-5~\cite{gpt5}, LLaMA 4~\cite{llama4}, Kimi K2~\cite{kimik2}, and Nemotron 3 Super~\cite{nemotron3}, but they are subject to change with new releases. Between 5 and 15 domain experts will receive paired samples containing a \textsc{Mentor-RL} output and an output from another randomly selected model. We will report the proportion of pairs in which experts prefer \textsc{Mentor-RL}. A subset of pairs will be shared across raters to measure inter-expert reliability.
+
+We will then use the same protocol for intra-model preference testing across the base, SFT, DPO, and GRPO-trained \textsc{Mentor-RL} checkpoints. These blinded comparisons will assess characteristics such as style, tone, and concision that empirical metrics do not capture easily.
+
+\subsubsection{Ablation Studies}
+To ensure that each component of our methodology contributes to an improvement in mechanistic interpretation, we will ablate both training stages and design elements. All ablations will be evaluated using the holdout metrics defined in Section~\ref{sec:ch4-stage2-eval}.
+
+We ablate phases of the training pipeline to test whether each stage improves on the preceding checkpoint. First, we compare the SFT-only checkpoint with the SFT-and-DPO checkpoint to test whether preference optimization improves interpretation. Next, we compare the DPO checkpoint with the full pipeline to determine whether long-horizon RL improves on local preference training. Finally, we ablate Stage 1 entirely, training the agent from the base policy without the world-model curriculum and comparing it with the complete pipeline on module-recovery, connectivity, and projection tasks. This ablation tests the proposal's central claim that the world model is necessary rather than merely helpful. Preliminary trajectory diagnostics in Section~\ref{sec:ch4-prelim} indicate what to expect. An untrained policy prunes distractors successfully but fails to recover held out members or ground its claims in retrieved evidence.
+
+We also ablate architectural and reward decisions. First, we remove the policy's verifier mode to test whether self-verification improves results. Second, we remove the efficiency penalty $p^{eff}$ to test whether \textsc{Mentor-RL} learns reasonable trajectory lengths without regularization. Finally, we remove progressive difficulty bins and train on all bins simultaneously to test whether the model can learn from hard examples without curriculum staging.
+
+\section{Expected Results}
+\subsection{Expected Empirical Results}
+We expect \textsc{Mentor-RL} to recover modules and cross-module paths accurately in held out lattice contexts, measured by Jaccard, precision, recall, and F1; project seed neighborhoods to enriched clades and connecting paths; and ground interpretations in retrieved evidence. Probes should decode lattice structure, and interventions should show that it is causal to reasoning. Improvement across SFT, DPO, and GRPO checkpoints on unseen contexts would indicate out-of-distribution generalization.
+
+\subsection{Expected Behavioral Results}
+We expect the act--verify loop to reduce invalid calls and unsupported claims, the efficiency penalty to shorten trajectories without reducing recovery, and expert preference to rise across the base, SFT, DPO, and GRPO checkpoints. The corresponding verifier, efficiency, and checkpoint ablations in Section~\ref{sec:ch4-stage2-eval} test each claim.
+
+\subsection{Deliverables}\label{sec:ch4-deliverables}
+We will release, under licenses compatible with the underlying data sources, the following artifacts:
+\begin{enumerate}
+    \item the lattice construction code and context ontology,
+    \item the lattice-grounded training environment, including the \texttt{ctypes} multiplex runtime, tool vocabulary, and deterministic scoring functions,
+    \item train, validation, and test split indices at the context, subtree, and tuple level, a leakage audit, and the code required to reconstruct the raw training corpus and cached API responses,
+    \item trained \textsc{Mentor-RL} checkpoints for each stage of the pipeline (SFT stages S0-S9, DPO, and GRPO),
+    \item the flagship harnesses, including held out contexts and reserved target genes, and
+    \item training and generation code, curriculum configurations, and logged trajectories to support reproducible re-training and ablation.
+\end{enumerate}
+
+By releasing a deterministically-scored, open-source mechanistic exploration world model and agent together with its training environment, we aim to lower the cost of biological interpretation research and establish a reproducible benchmark that does not require proprietary model access. The scoring framework is domain-specific, but the training process to learn operators over networks in a lattice structure is transferable to other scientific settings with curated ground truth.
+
+\section{Discussion}
+\subsection{Preliminary Results}\label{sec:ch4-prelim}
+Several preliminary results support the feasibility of the proposed approach. First, we demonstrated full fine-tuning of the 120-billion-parameter open-weight gpt-oss-120b model~\cite{gpt-oss} using data, tensor, and expert parallelism on OLCF's Frontier supercomputer. We have trained on up to 128 nodes. This infrastructure, together with the ability to test smaller models such as gpt-oss-20b under the same training and evaluation pipeline, meets the capacity requirements for the multiplex-lattice dataset.
+
+We also implemented the Stage 2 trajectory-generation loop (Section~\ref{sec:ch4-agent-loop}) using the same gpt-oss-120b model. The loop runs end-to-end, provides a dashboard for run inspection, and produced no parsing errors in the preliminary runs. However, initializing trajectory generation from a base model without Stage 1 training yields poor performance. The protocol succeeds on refinement tasks but fails on recovery tasks and provides weak mechanistic grounding. These results support the need for Stage 1 to provide domain knowledge and tool-calling capabilities before Stage 2. Because they are based on a small number of runs and do not include the full evaluation suite, we will evaluate the loop more thoroughly after Stage 1 training.
+
+Finally, we generated the corpora for the Stage 1 S0 and S1 curriculum steps. Our current focus is S0 training, which covers Ensembl-to-symbol and symbol-to-Ensembl mapping, as well as ambiguous-symbol resolution.
+
+To begin Stage 1 training, we tested four tokenization approaches for mapping tasks. First, we used the gpt-oss-120b base tokenizer, fitted to its pretraining corpus with byte-pair encoding (BPE), as a control. Second, we fit a BPE tokenizer only to Ensembl identifiers and gene symbols, then concatenated the resulting vocabulary with the base vocabulary; we call this \textbf{domain-BPE} tokenization. Third, we encoded the Ensembl prefix (ENSG) as an atomic token, fit BPE to the remaining identifier suffixes and gene symbols, and concatenated that vocabulary with the base vocabulary; we call this \textbf{atomic+domain-BPE} tokenization. Finally, we represented each Ensembl identifier using atomic tokens for its prefix and accession body, represented each gene symbol with one atomic token, and tokenized module identifiers compositionally; we call this \textbf{atomic} tokenization.
+
+Our preliminary results show that base tokenization performs poorly on mapping tasks. We trained gpt-oss-120b on approximately 2,000 questions from a small S0 subset under each tokenization approach and evaluated it on 1,000 hard-subset questions. Overall accuracy increased from 45.6\% with the base tokenizer to 85.9\% with atomic tokenization. The mapping-specific gains were larger. Symbol-to-Ensembl accuracy increased from 8.3\% to 100\%, and Ensembl-to-symbol accuracy increased from 5.6\% to 100\%. These results select atomic tokenization for S0, pending confirmation at full vocabulary scale with held out and low-frequency entities.
+
+\subsection{Plan of Work}\label{sec:ch4-plan}
+We will complete S0--S9 sequentially, materializing each corpus after the preceding gate clears; S0 is underway. The resulting Stage 1 checkpoint will undergo the two flagship evaluations, the cross-cutting probe gate, and curriculum ablations before generating Stage 2 trajectories. DPO on those trajectories will initialize GRPO, followed by the final evaluations, ablations, and deliverables in Section~\ref{sec:ch4-deliverables}.
+
+\subsection{Limitations and Future Work}\label{sec:ch4-limits}
+We identify several limitations and possible extensions. First, the lattice structure depends on the assumption that different contexts generate meaningfully different hierarchies. We will validate this assumption by comparing hierarchies across contexts; insufficient divergence would limit the lattice's utility. The approach also requires substantial compute to construct the RWR-LOE and \textsc{Mentor-EV} corpora and train the model on the multiplex-lattice dataset. Although we have access to OLCF's Frontier supercomputer, these requirements may limit accessibility for other researchers.
+
+Future work can extend the lattice to other organ systems and disease states, yielding a more comprehensive model checkpoint. Extending the lattice across species could support cross-species mechanistic reasoning. Additional evidence modes and curriculum stages could also teach more operators and support more complex reasoning across modalities.
+
+\printbibliography
+\end{document}
