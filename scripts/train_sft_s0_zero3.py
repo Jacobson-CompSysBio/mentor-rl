@@ -198,6 +198,12 @@ def evaluate(engine, rows, pad_token_id, rank, world, *, return_segments=False, 
             sums[0] += value.double() * real
             sums[1] += real
     torch.distributed.all_reduce(sums, group=group)
+    # Each tensor-parallel rank reduces over its own data-parallel group, and
+    # TP replicas can differ in the last bits of their logits (S3 v1 job
+    # 6136060: TP rank 4 had 0.18358718938 against rank 0's 0.18358735154).
+    # Every rank adopts global rank 0's sums so the loss, the best-checkpoint
+    # choice and the state each TP rank saves match rank 0's receipt.
+    torch.distributed.broadcast(sums, src=0)
     if int(sums[1].item()) != len(rows) or not torch.isfinite(sums[0]):
         raise ValueError("Validation was incomplete or nonfinite")
     engine.train()

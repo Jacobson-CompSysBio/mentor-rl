@@ -3,7 +3,7 @@
 Two CPU ranks (gloo) route the same tokens; rank 1's scores are perturbed so
 that near-tied experts flip for chosen tokens, as observed on one Inkling TP
 group of 1,024. A few flipped tokens are adopted from rank 0 with exact local
-gradients; wide disagreement still fails closed.
+gradients. Broad differences beyond a single score step still fail closed.
 """
 from __future__ import annotations
 
@@ -19,15 +19,18 @@ from scripts.s2_moe_checkpointing import reentrant_routing_checkpoint
 TOKENS, EXPERTS = 200, 4
 
 
-def scores(rank, flipped):
+def scores(rank, flipped, dtype):
     generator = torch.Generator().manual_seed(5)
-    base = torch.randn(TOKENS, EXPERTS, generator=generator, dtype=torch.float64)
+    base = torch.randn(TOKENS, EXPERTS, generator=generator, dtype=dtype)
     base[:, 0] += 10  # expert 0 always wins; the second slot is decided below
     base[:, 1] = 1.0
-    base[:, 2] = 1.0 + 1e-9
+    gap = torch.finfo(dtype).eps if dtype == torch.bfloat16 else 1e-9
+    base[:, 2] = 1.0 + gap
+    base[:, 3] = 0.0
     perturb = torch.zeros_like(base)
     if rank == 1:
-        perturb[:flipped, 2] = -2e-9  # expert 1 now edges out expert 2
+        perturb[:flipped, 1] = gap
+        perturb[:flipped, 2] = -gap  # the near-tied experts swap places
     return base, perturb
 
 
@@ -38,11 +41,11 @@ def layer_output(logits, indices=None):
     return torch.softmax(values, -1) * values, indices
 
 
-def worker(rank, init_file, flipped, queue):
+def worker(rank, init_file, flipped, dtype, queue):
     import torch.distributed as dist
     dist.init_process_group("gloo", init_method=f"file://{init_file}", rank=rank, world_size=2)
     try:
-        base, perturb = scores(rank, flipped)
+        base, perturb = scores(rank, flipped, dtype)
         hidden = base.clone().requires_grad_()
         routes, statistics = [], {}
 
@@ -70,12 +73,12 @@ def worker(rank, init_file, flipped, queue):
         dist.destroy_process_group()
 
 
-def run(flipped):
+def run(flipped, dtype=torch.float64):
     context = multiprocessing.get_context("fork")
     queue = context.SimpleQueue()
     with tempfile.TemporaryDirectory() as directory:
         init_file = Path(directory) / "store"
-        processes = [context.Process(target=worker, args=(rank, init_file, flipped, queue))
+        processes = [context.Process(target=worker, args=(rank, init_file, flipped, dtype, queue))
                      for rank in range(2)]
         for process in processes:
             process.start()
@@ -102,9 +105,18 @@ def test_agreeing_ranks_record_no_adoption():
         assert "tp_route_adoptions" not in results[rank]["statistics"]
 
 
+def test_widespread_bfloat16_near_ties_adopt_leader_routes():
+    results = run(flipped=53, dtype=torch.bfloat16)
+    for result in results.values():
+        assert result["routes_equal_leader"]
+        assert result["forward_equals_replay"]
+        assert result["gradient_matches_leader_routes"]
+        assert result["statistics"]["tp_route_adopted_tokens"] == 53
+
+
 @pytest.mark.parametrize("flipped", [3, 50])
 def test_wide_disagreement_still_fails_closed(flipped):
-    # 1% of 200 tokens is two; more than that means activations diverged.
+    # The float64 swaps exceed one score step, and at most two such tokens are allowed.
     results = run(flipped=flipped)
     for rank in (0, 1):
         assert "disagree across tensor-parallel ranks" in results[rank]["error"]

@@ -17,7 +17,7 @@ from scripts.world_model_comparison_eval import (
 )
 
 ALARM_SEED = 900913
-ROWS_PER_TYPE = {"s0": 8, "s1": 1, "s2": 1}
+ROWS_PER_TYPE = {"s0": 8, "s1": 1, "s2": 1, "s3": 1}
 EXPECTED_TYPES = {"s0": 7, "s1": 65, "s2": 393}
 # S1 v11 adds six S1.5 context-ID types and trains S1.3.6 only.
 EXPECTED_S1_TYPES_BY_CORPUS = {"v11": 70}
@@ -31,7 +31,7 @@ class AlarmPanel(EvaluationPanel):
 
 
 def native_type(stage, question, answer):
-    value = (answer["scoring_metadata"]["catalog_case_id"] if stage == "s2"
+    value = (answer["scoring_metadata"]["catalog_case_id"] if stage in {"s2", "s3"}
              else question["metadata"]["source_trace"])
     if not isinstance(value, str) or not value:
         raise ValueError("An alarm question lacks its native task type")
@@ -49,7 +49,7 @@ def selection_rank(record_id, native_type_id, seed=ALARM_SEED):
 def select_alarm_panel(source, *, expected_types=None):
     """Select immutable IDs while preserving full-panel relative row order."""
     if source.split != "validation" or source.stage not in ROWS_PER_TYPE:
-        raise ValueError("Generation alarms use S0/S1/S2 validation only")
+        raise ValueError("Generation alarms require a supported validation panel")
     grouped = defaultdict(list)
     for record_id, question in source.questions.items():
         grouped[native_type(source.stage, question, source.answers[record_id])].append(record_id)
@@ -167,8 +167,11 @@ def load_alarm_panel(matrix, stage=None, *, expected_panel_sha256=None):
         catalog = json.loads(manifest_path.read_text())
         expected_types = (set(catalog["splits"]["validation"]["case_rows"]) if lattice
                           else set(catalog["case_training_rows"]))
+    if stage == "s3":
+        from runtime.world_model.s3.sampling import CASES
+        expected_types = set(CASES)
     panel = select_alarm_panel(source, expected_types=expected_types)
-    expected_count = len(expected_types) if lattice else EXPECTED_TYPES[stage]
+    expected_count = len(expected_types) if lattice or stage == "s3" else EXPECTED_TYPES[stage]
     if stage == "s1" and matrix.get("stage") == "s1":
         expected_count = EXPECTED_S1_TYPES_BY_CORPUS.get(matrix.get("corpus_version"), expected_count)
     if panel.selection["type_count"] != expected_count:

@@ -222,7 +222,7 @@ function sideBySide(rows, leftHead, rightHead) {
     `<div class="cell ${side}" data-side="${esc(head)}">${html === null ? '<span class="empty">—</span>' : html}</div>`;
   const body = rows.map((r) =>
     `<div class="pair-row${r.masked ? " masked" : ""}${r.code ? " code" : ""}${r.changed ? " changed" : ""}">` +
-    `<div class="label">${esc(r.label)}${r.masked ? " · in context, masked" : ""}</div>` +
+    (r.label ? `<div class="label">${esc(r.label)}${r.masked ? " · in context, masked" : ""}</div>` : "") +
     cell("old", r.left, leftHead) + cell("new", r.right, rightHead) + "</div>").join("");
   return `<div class="pair"><div class="pair-head"><div>${esc(leftHead)}</div><div>${esc(rightHead)}</div></div>${body}</div>`;
 }
@@ -262,7 +262,7 @@ function sharedLabel(v, prompt) {
 
 function sharedView(a, b) {
   // The system prompt and tool list that a version's rows share (one per family
-  // in S2), which the traces below leave out. Opened and marked when they differ.
+  // in S2), with differences marked inside each disclosure.
   return promptPairs(a, b).flatMap(([before, after]) => {
     const scope = sharedLabel(after ? b : a, after || before);
     return [[`System prompt${scope}`, before && before.system_prompt, after && after.system_prompt, false],
@@ -271,17 +271,27 @@ function sharedView(a, b) {
     const l = before === null ? null : pretty(before), r = after === null ? null : pretty(after), changed = l !== r;
     const [left, right] = changed && l !== null && r !== null ? wordDiff(l, r) : [l === null ? null : esc(l), r === null ? null : esc(r)];
     const state = l === null ? "added" : r === null ? "removed" : changed ? "edited" : "identical";
-    return `<details class="trace ${state}"${changed ? " open" : ""}><summary><span class="state ${state}">${state}</span> ${esc(label)}</summary>` +
-      sideBySide([{ label, masked: false, code, changed, left, right }], a.version, b.version) + "</details>";
+    return `<details class="trace ${state}"><summary><span class="state ${state}">${state}</span> ${esc(label)}</summary>` +
+      sideBySide([{ code, changed, left, right }], a.version, b.version) + "</details>";
   }).join("");
+}
+
+function sharedSection(byFamily, entries) {
+  if (!entries) return "";
+  return '<section class="shared-view"><div class="shared-heading">' +
+    `<h2>System prompts and tools${byFamily ? " by family" : ""}</h2>` +
+    '<button type="button" class="shared-toggle" aria-controls="shared-prompts">Expand all</button></div>' +
+    `<div id="shared-prompts" class="qtype">${entries}</div></section>`;
 }
 
 function promptsView(v) {
   // One version's system prompts and tool lists, which its traces leave out.
-  return `<h2>${v.prompts.length > 1 ? "System prompts and tools by family" : "Shared by every row"}</h2><div class="qtype">` +
-    v.prompts.flatMap((p) => [[`System prompt${sharedLabel(v, p)}`, p.system_prompt, false], [`Tool definitions${sharedLabel(v, p)}`, toolText(p.tools), true]])
-      .map(([label, text, code]) => `<details class="trace"><summary>${esc(label)}</summary>` +
-        singleView([{ label, masked: false, code, right: esc(pretty(text)) }], v.version) + "</details>").join("") + "</div>";
+  const entries = v.prompts.flatMap((p) => [[`System prompt${sharedLabel(v, p)}`, p.system_prompt, false],
+    [`Tool definitions${sharedLabel(v, p)}`, toolText(p.tools), true]])
+    .map(([label, text, code]) => `<details class="trace"><summary>${esc(label)}</summary>` +
+      `<div class="pair single"><div class="pair-row${code ? " code" : ""}"><div class="cell">${esc(pretty(text))}</div></div></div></details>`)
+    .join("");
+  return sharedSection(v.prompts.length > 1, entries);
 }
 
 function typeView(data, type, traces, a, b, key, showUnchanged) {
@@ -375,8 +385,7 @@ function pairView(data, a, b, pair, showUnchanged, order = "catalog") {
       "Read the changes below as context, not as the effect of the data change.</p>");
   }
   if (data.notes[key]) parts.push(`<div class="note">${data.notes[key]}</div>`);
-  const byFamily = a.prompts.length > 1 || b.prompts.length > 1;
-  parts.push(`<h2>${byFamily ? "System prompts and tools by family" : "Shared by every row"}</h2><div class="qtype">${sharedView(a, b)}</div>`);
+  parts.push(sharedSection(a.prompts.length > 1 || b.prompts.length > 1, sharedView(a, b)));
 
   const tracesByType = {};
   for (const t of pair.traces) (tracesByType[t.type] = tracesByType[t.type] || []).push(t);

@@ -78,7 +78,7 @@ def _generation_record(stage, key, answer, prediction, score, structured, trajec
         context_length = bool(errors & {"max_final_prompt_tokens_exceeded", "max_total_tokens_exceeded"})
         result_correct = score["result_exact"]
     else:
-        expected = (answer["target"]["expected_tool_calls"] if stage == "s2" else
+        expected = (answer["target"]["expected_tool_calls"] if stage in {"s2", "s3"} else
                     [message["tool_call"] for message in answer["expected_messages"] if "tool_call" in message])
         calls = [message["tool_call"] for message in prediction["generated_messages"] if "tool_call" in message]
         # These exact stop categories are the S2 v3 publisher's definitions.
@@ -94,7 +94,7 @@ def _generation_record(stage, key, answer, prediction, score, structured, trajec
     if format_error: failures.append("invalid_assistant_json_or_format")
     if context_length: failures.append("generation_or_context_limit")
     if trajectory and not result_correct: failures.append("wrong_result")
-    if stage == "s2":
+    if stage in {"s2", "s3"}:
         for field, label in (("status_accuracy", "wrong_status"),
                 ("continuation_decision_accuracy", "wrong_continuation"),
                 ("provenance_accuracy", "wrong_provenance"),
@@ -219,7 +219,7 @@ def _canonical_scores(panel, predictions):
         validate_generated_evidence_policy(source, filled, panel.contract)
         return {key: score_s1_record(question, panel.answers[key], predictions[key], contract=panel.contract)
                 for key, question in panel.questions.items()}
-    if panel.stage == "s2":
+    if panel.stage in {"s2", "s3"}:
         from scripts.evaluate_world_model_s2 import score_s2_record
         return {key: score_s2_record({"question_family": family_name(question)}, panel.answers[key], predictions[key])
                 for key, question in panel.questions.items()}
@@ -231,6 +231,7 @@ def _flags(stage, score):
         "s0": ("final_answer_exact", "valid_tool_trajectory", ("exact_tool_argument", "payload_exact")),
         "s1": ("structured_answer_accuracy", "valid_trajectory", ("exact_tool_selection", "exact_tool_arguments", "tool_payload_consistency")),
         "s2": ("structured_accuracy", "valid_trajectory", ("exact_tool_calls",)),
+        "s3": ("structured_accuracy", "valid_trajectory", ("exact_tool_calls",)),
     }[stage]
     required = (keys[0], keys[1], *keys[2])
     if any(type(score.get(key)) is not bool for key in required):
@@ -249,7 +250,7 @@ def summarize_alarm_predictions(panel, predictions, *, tokenizer=None, previous_
         raise ValueError("Expected a fixed validation alarm panel")
     if not predictions or set(predictions) != set(panel.questions):
         raise ValueError("A generation alarm requires complete selected-panel coverage")
-    id_key = "row_id" if panel.stage == "s2" else "record_id"
+    id_key = "row_id" if panel.stage in {"s2", "s3"} else "record_id"
     for key, prediction in predictions.items():
         if prediction.get(id_key) != key:
             raise ValueError("Alarm prediction ID differs from its selected question")

@@ -108,7 +108,23 @@ def _validate_row(row, *, expected_split, contract_routes):
     if (meta.get('split') != expected_split or meta.get('schema_version') != SCHEMA_VERSION
             or meta.get('supervision') != 'current_turn_assistant_only'):
         raise ValueError('the S2 source split, schema, or supervision changed')
-    routes = contract_routes.get(family) if isinstance(contract_routes, Mapping) else None
+    identities = family_route_identities(contract_routes, family)
+    prompt_hash = hashlib.sha256(row['messages'][0]['content'].encode()).hexdigest()
+    if (prompt_hash != meta.get('system_prompt_sha256')
+            or not isinstance(meta.get('tool_contract_version'), str)
+            or (meta.get('tool_contract_version'), prompt_hash, tools_sha256(row['tools'])) not in identities):
+        raise ValueError('the S2 row differs from its pinned family contract')
+    return meta
+
+
+def family_route_identities(contract_routes, family):
+    """The (contract version, system prompt SHA-256, tools SHA-256) routes one S2 family declares.
+
+    A family maps to one route, or to a list of routes (the S2 v6 manifests
+    write one-route lists). A row must match one of them exactly, in training,
+    validation and sealed tests.
+    """
+    routes = contract_routes.get(family) if isinstance(contract_routes, Mapping) and isinstance(family, str) else None
     if isinstance(routes, Mapping):
         routes = [routes]
     if not isinstance(routes, list) or not routes:
@@ -125,12 +141,7 @@ def _validate_row(row, *, expected_split, contract_routes):
         if identity in identities:
             raise ValueError('the S2 family has duplicate production contract routes')
         identities.add(identity)
-    prompt_hash = hashlib.sha256(row['messages'][0]['content'].encode()).hexdigest()
-    if (prompt_hash != meta.get('system_prompt_sha256')
-            or not isinstance(meta.get('tool_contract_version'), str)
-            or (meta.get('tool_contract_version'), prompt_hash, tools_sha256(row['tools'])) not in identities):
-        raise ValueError('the S2 row differs from its pinned family contract')
-    return meta
+    return identities
 
 
 def flatten_row(row, *, expected_split, contract_routes):

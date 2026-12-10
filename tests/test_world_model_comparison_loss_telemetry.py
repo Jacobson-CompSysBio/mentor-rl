@@ -145,8 +145,11 @@ class ComparisonLossTelemetryTests(unittest.TestCase):
             self.assertIsNone(group)
             values.add_(torch.tensor([expected_losses[0] + expected_losses[2], 2], dtype=torch.float64)
                         if values.ndim == 1 else other_totals)
+        def keep_own_sums(values, *, src):
+            self.assertEqual(src, 0)
         engine = Engine()
-        with patch("torch.distributed.all_reduce", side_effect=reduce):
+        with (patch("torch.distributed.all_reduce", side_effect=reduce),
+              patch("torch.distributed.broadcast", side_effect=keep_own_sums)):
             baseline = evaluate(engine, rows, 0, rank=1, world=2)
             objective, metrics = evaluate(engine, rows, 0, rank=1, world=2, return_segments=True)
         self.assertEqual(objective, baseline)
@@ -154,6 +157,26 @@ class ComparisonLossTelemetryTests(unittest.TestCase):
         self.assertEqual(sum(item["token_count"] for item in metrics["loss_segments"].values()), 9)
         for index, name in enumerate(loss_telemetry_identity()["segments"]):
             self.assertEqual(metrics["loss_segments"][name]["nll_sum"], expected_totals[index, 0].item())
+
+    def test_evaluation_adopts_rank_zero_sums(self):
+        """A TP rank whose data-parallel sum differs in the last bits reports rank 0's loss."""
+        class Engine:
+            device = torch.device("cpu")
+            def eval(self): pass
+            def train(self): pass
+            def __call__(self, input_ids, attention_mask, use_cache):
+                return SimpleNamespace(logits=torch.zeros(1, input_ids.shape[1], 7))
+        rows = self.rows()
+        rank_zero_sums = torch.tensor([0.18358735153512834 * 3, 3], dtype=torch.float64)
+        def reduce(values, *, group=None):
+            values.copy_(torch.tensor([0.18358718938083926 * 3, 3], dtype=torch.float64))
+        def broadcast(values, *, src):
+            self.assertEqual(src, 0)
+            values.copy_(rank_zero_sums)
+        with (patch("torch.distributed.all_reduce", side_effect=reduce),
+              patch("torch.distributed.broadcast", side_effect=broadcast)):
+            loss = evaluate(Engine(), rows, 0, rank=4, world=8)
+        self.assertEqual(loss, (rank_zero_sums[0] / rank_zero_sums[1]).item())
 
 
 if __name__ == "__main__":

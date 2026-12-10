@@ -35,7 +35,7 @@ def declared_s2_corpus(baseline):
 def resolve_baseline(matrix, baseline):
     """Resolve explicit, hash-pinned split overrides without changing a release."""
     stage = stage_name(matrix)
-    if stage not in {"s0", "s1", "s2"}:
+    if stage not in {"s0", "s1", "s2", "s3"}:
         raise ValueError("Unsupported curriculum stage")
     result = deepcopy(baseline)
     corpus = result["corpus"]
@@ -47,6 +47,20 @@ def resolve_baseline(matrix, baseline):
                "validation_manifest", "validation_manifest_sha256"}
     if override and (stage != "s2" or set(override) != allowed):
         raise ValueError("Only an explicit complete S2 validation override is supported")
+    if stage == "s3":
+        manifest = json.loads(manifest_path.read_text())
+        if (manifest["schema_version"] != "mentor-rl-s3-production-corpus-v1"
+                or manifest["corpus_id"] != corpus["artifact_id"]
+                or corpus["max_length"] != matrix["shared_settings"]["max_length"]
+                or manifest["splits"]["test"]["evaluator"]["test_panel_id"] != corpus["test_panel_id"]):
+            raise ValueError("The S3 corpus or sealed panel differs from the training recipe")
+        for split in ("train", "validation"):
+            details = manifest["splits"][split]
+            if (details["path"] != corpus[f"{split}_file"] or Path(details["path"]).name != details["path"]
+                    or details["sha256"] != corpus[f"{split}_sha256"] or details["rows"] != corpus[f"{split}_rows"]
+                    or details["max_tokens"] != corpus["max_tokens"][split]
+                    or details["max_tokens"] > matrix["shared_settings"]["max_length"]):
+                raise ValueError(f"The S3 {split} split differs from its training recipe")
     if stage == "s2":
         if declared_s2_corpus(result):
             if override:
@@ -102,6 +116,9 @@ def resolve_baseline(matrix, baseline):
 
 def corpus_context(matrix, baseline):
     stage = stage_name(matrix)
+    if stage == "s3":
+        manifest = json.loads((ROOT / baseline["corpus"]["root"] / "manifest.json").read_text())
+        return {"contract_routes": manifest["splits"]["test"]["evaluator"]["contract_routes"]}
     if stage == "s2":
         if declared_s2_corpus(baseline):
             from runtime.world_model.s2_training_v4 import load_corpus_manifest
@@ -144,7 +161,14 @@ def tokenize_record(record, tokenizer, matrix, split, context):
     stage = stage_name(matrix)
     if split not in {"train", "validation"}:
         raise ValueError("Training preprocessing must not read the sealed test split")
-    if stage == "s2":
+    if stage == "s3":
+        from runtime.world_model.s2_3_tokens import tokenize_trace
+        from runtime.world_model.s3.training import validate_row
+        metadata = validate_row(record, expected_split=split, **context)
+        encoded = tokenize_trace(record, tokenizer)
+        if len(encoded["input_ids"]) != metadata["training_tokens"]:
+            raise ValueError("Native S3 token count differs from the verified corpus")
+    elif stage == "s2":
         from runtime.world_model.s2_production_adapter import tokenize_row
         encoded = tokenize_row(record, tokenizer, expected_split=split, **context)
     else:

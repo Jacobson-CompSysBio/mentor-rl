@@ -527,6 +527,7 @@ def build_s2_report(
     predictions: Mapping[str, Mapping[str, Any]],
     gate_profile: str,
     minimum_structured_accuracy: float | None,
+    evaluation_contract: str = EVALUATION_CONTRACT,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Build complete S2 score rows, diagnostics, and an explicit gate state."""
 
@@ -561,7 +562,7 @@ def build_s2_report(
     }
     metrics = {
         "schema_version": METRICS_SCHEMA_VERSION,
-        "evaluation_contract": EVALUATION_CONTRACT,
+        "evaluation_contract": evaluation_contract,
         "test_panel_id": generation["test_panel_id"],
         **identity,
         "evaluator_manifest_sha256": evaluator_manifest_sha256,
@@ -581,7 +582,7 @@ def build_s2_report(
     metrics["metrics_sha256"] = stable_sha256(metrics)
     report = {
         "schema_version": REPORT_SCHEMA_VERSION,
-        "evaluation_contract": EVALUATION_CONTRACT,
+        "evaluation_contract": evaluation_contract,
         "test_panel_id": generation["test_panel_id"],
         "evaluator_manifest_sha256": evaluator_manifest_sha256,
         "generation_manifest_sha256": generation["manifest_sha256"],

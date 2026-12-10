@@ -267,9 +267,9 @@ def validate_parent_export(parent_dir: Path, matrix: dict, arm: dict, *,
     parent_dir = Path(parent_dir).resolve()
     export, digest = _read_export(parent_dir, allow_tiny=allow_tiny)
     stage = matrix.get("stage")
-    if (matrix.get("initialization") != "previous_stage_export" or stage not in {"s1", "s2"}
-            or matrix.get("parent_stage") != {"s1": "s0", "s2": "s1"}[stage]):
-        raise ValueError("Expected an adjacent S0-to-S1 or S1-to-S2 curriculum transition")
+    if (matrix.get("initialization") != "previous_stage_export" or stage not in {"s1", "s2", "s3"}
+            or matrix.get("parent_stage") != f"s{int(stage[1:]) - 1}"):
+        raise ValueError("Expected an adjacent curriculum transition")
     expected_method = arm.get("parent_method_id", arm["method_id"].replace(f"-{stage}-", f"-{matrix['parent_stage']}-"))
     for key, expected in {"stage": matrix["parent_stage"], "model": arm["model"],
                           "mode": arm["mode"], "method_id": expected_method,
@@ -277,6 +277,8 @@ def validate_parent_export(parent_dir: Path, matrix: dict, arm: dict, *,
         if key not in export or export[key] != expected:
             raise ValueError(f"Parent export {key} differs from this curriculum arm")
     parent_evaluator = None
+    if stage == "s3" and export.get("matrix_sha256") != matrix["qualified_parent_recipe"]["sha256"]:
+        raise ValueError("The S2 parent was not trained with the pinned recipe")
     native_lora = matrix.get("native_s1_lora_parent") if arm["mode"] == "lora" else None
     if matrix.get("lattice_promotion") is not None:
         recipe = matrix["qualified_parent_recipe"]

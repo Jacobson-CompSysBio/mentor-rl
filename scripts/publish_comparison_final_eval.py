@@ -44,6 +44,7 @@ FIELDS = {
     "s0": ("final_answer", "valid_tool_trajectory", "exact_tool_argument"),
     "s1": ("structured_answer_accuracy", "valid_trajectory", "exact_tool_arguments"),
     "s2": ("structured_accuracy", "valid_trajectory", "exact_tool_calls"),
+    "s3": ("structured_accuracy", "valid_trajectory", "exact_tool_calls"),
 }
 
 

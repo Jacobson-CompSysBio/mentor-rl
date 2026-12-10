@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from scripts.world_model_s0_comparison import file_sha256
 
-ARMS = {"oss120b-s0-full", "oss120b-s1-full", "oss120b-s2-full", "oss120b-s2-lora-r32", "inkling-s0-lora-r32", "inkling-s0-full"}
+ARMS = {"oss120b-s0-full", "oss120b-s1-full", "oss120b-s2-full", "oss120b-s2-lora-r32", "oss120b-s3-full", "inkling-s0-lora-r32", "inkling-s0-full"}
 
 
 def read(path):
@@ -77,7 +77,7 @@ def preflight(config_path, method_id, snapshot_sha256, matrix_sha256, parent_exp
     arm = select_arm(matrix, method_id)
     settings, topology = matrix["shared_settings"], arm["proposed_topology"]
     stage = matrix.get("stage", "s0")
-    require(stage in {"s0", "s1", "s2"}, "Unsupported native qualification stage")
+    require(stage in {"s0", "s1", "s2", "s3"}, "Unsupported native qualification stage")
     batch, dp = settings["global_batch_size"], topology["dp"]
     require(settings["num_train_epochs"] == (3 if stage == "s0" else 1), "Native recipe must use its stage's epoch count")
     require((topology["tp"], topology["pp"], topology["micro_batch_size"], topology["gradient_accumulation_steps"])
@@ -85,9 +85,9 @@ def preflight(config_path, method_id, snapshot_sha256, matrix_sha256, parent_exp
     require(int(os.environ.get("SLURM_JOB_NUM_NODES", os.environ.get("SLURM_NNODES", "0"))) == dp,
             f"Native qualification requires exactly {dp} nodes")
     require(int(os.environ.get("SLURM_NTASKS", "0")) == 8 * dp, f"Native qualification requires {8 * dp} ranks")
-    if stage == "s2":
+    if stage in {"s2", "s3"}:
         require(settings["max_length"] == baseline["corpus"]["max_length"],
-                "S2 qualification context differs from the declared source corpus")
+                "Qualification context differs from the declared source corpus")
     cache_path, cache_identity = cache_location(matrix, baseline, arm["model"])
     pinned_cache = snapshot["cache_contracts"][stage][arm["model"]]
     require(pinned_cache["key"] == cache_path.name and pinned_cache["identity"] == cache_identity
@@ -96,7 +96,7 @@ def preflight(config_path, method_id, snapshot_sha256, matrix_sha256, parent_exp
     require(len(data["train"]) == baseline["corpus"]["train_rows"], "Native pilot cache has the wrong training rows")
     require(len(data["validation"]) == baseline["corpus"]["validation_rows"], "Native pilot cache has the wrong validation rows")
     parent = None
-    if stage in {"s1", "s2"}:
+    if stage in {"s1", "s2", "s3"}:
         from scripts.world_model_comparison_handoff import validate_parent_export
         require(parent_export is not None and parent_report is not None, "Curriculum qualification requires its validated previous-stage parent")
         parent = validate_parent_export(Path(parent_export), matrix, arm,
@@ -167,12 +167,12 @@ def verify_native(training_dir, preflight_report):
     from scripts.world_model_comparison_tracking import TRAIN_METRICS
 
     training = Path(training_dir).resolve()
-    if preflight_report["stage"] == "s2":
+    if preflight_report["stage"] in {"s2", "s3"}:
         require(training.is_relative_to(ROOT / "data/world_model_v4/checkpoints/diagnostic_runs"),
-                "S2 qualification weights belong under diagnostic_runs")
+                "Qualification weights belong under diagnostic_runs")
     summary_path = training / "training_summary.json"
     summary = read(summary_path)
-    resumed_curriculum = preflight_report["stage"] in {"s1", "s2"}
+    resumed_curriculum = preflight_report["stage"] in {"s1", "s2", "s3"}
     step = 4 if resumed_curriculum else 3
     batch, dp = preflight_report["global_batch_size"], preflight_report["dp_size"]
     expected = {"step": step, "invocation_updates": 1 if resumed_curriculum else 3,

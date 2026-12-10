@@ -1,0 +1,21 @@
+{
+  "corpus": {
+    "release_id": "s3_v1",
+    "artifact_id": "s3_v2",
+    "root": "data/world_model_v4/corpora/s3_v2",
+    "manifest_sha256": "d3260fed3a47f801a145e14949653b835812d021781ddbce8de4648286984059",
+    "max_length": 8192,
+    "max_tokens": {
+      "train": 8190,
+      "validation": 8191
+    },
+    "train_file": "train.jsonl",
+    "train_rows": 9728,
+    "train_sha256": "53846f50bc041117d2f164846676044206704b7d4cb1d33fc28b9b2cfb0118f3",
+    "validation_file": "validation.jsonl",
+    "validation_rows": 1216,
+    "validation_sha256": "78f0dff90f853518a43513c3d74d995229b75a280a1653f45970de6688de6665",
+    "evaluator_manifest_sha256": "0538c3c3f4a60073862dbf1694501e1bd2488b8e0a1a2680ed468d2bd40a7b4f",
+    "test_panel_id": "07c7ebdc559ad7b64317a5de50568357205b2abc973a1272ad68518b3bac2948"
+  }
+}

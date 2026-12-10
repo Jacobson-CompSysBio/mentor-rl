@@ -51,7 +51,7 @@ stage="${STAGE:-s0}"
 split="${SPLIT:-validation}"
 evaluated_stage="${EVALUATED_STAGE:-${stage}}"
 case "${stage}:${evaluated_stage}:${split}" in
-  s[012]:s[012]:validation|s[012]:s[012]:test) ;;
+  s[0-3]:s[0-3]:validation|s[0-3]:s[0-3]:test) ;;
   *) echo "Expected supported STAGE, EVALUATED_STAGE, and SPLIT" >&2; exit 2 ;;
 esac
 export RUN_CONFIG="${RUN_CONFIG:-config/world_model_${stage}_model_comparison.json}"
