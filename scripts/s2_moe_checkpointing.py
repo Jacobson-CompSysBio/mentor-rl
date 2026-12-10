@@ -30,9 +30,7 @@ class _ReentrantTopKReplay(TorchDispatchMode):
     backward forward-pass graph.
     """
 
-    # Near-tie router scores can make tensor-parallel ranks choose different
-    # experts for a few tokens (observed on one of 1,024 Inkling TP groups).
-    # Larger disagreement means the replicated activations diverged.
+    # Limit material disagreement between ranks with replicated routers.
     MAX_TP_ROUTE_DISAGREEMENT = 0.01
 
     def __init__(self, entries, recompute, tp_group=None, statistics=None):
@@ -60,15 +58,29 @@ class _ReentrantTopKReplay(TorchDispatchMode):
         disagreeing = int(worst.item())
         if not disagreeing:
             return result
-        if disagreeing > max(1, self.MAX_TP_ROUTE_DISAGREEMENT * tokens.numel()):
-            raise RuntimeError(
-                f"Forward expert routes disagree across tensor-parallel ranks on {disagreeing} "
-                f"of {tokens.numel()} tokens")
+        adopted_scores = scores.gather(dim, leader)
+        limit = max(1, self.MAX_TP_ROUTE_DISAGREEMENT * tokens.numel())
+        if disagreeing > limit:
+            # Count material substitutions, excluding permutations, exact ties
+            # and substitutions within one representable score step. In bf16
+            # these can occur on many tokens even with a consistent router.
+            local_top = result[0].sort(dim=dim).values
+            adopted_top = adopted_scores.sort(dim=dim).values
+            lower_neighbor = torch.nextafter(local_top, torch.full_like(local_top, -torch.inf))
+            material = (~torch.isfinite(local_top) | ~torch.isfinite(adopted_top)
+                        | (adopted_top < lower_neighbor)).any(dim=dim)
+            worst = (tokens & material).sum()
+            dist.all_reduce(worst, op=dist.ReduceOp.MAX, group=self.tp_group)
+            material_count = int(worst.item())
+            if material_count > limit:
+                raise RuntimeError(
+                    f"Forward expert routes disagree across tensor-parallel ranks on {disagreeing} "
+                    f"of {tokens.numel()} tokens ({material_count} with material score differences)")
         if self.statistics is not None:
             self.statistics["tp_route_adoptions"] = self.statistics.get("tp_route_adoptions", 0) + 1
             self.statistics["tp_route_adopted_tokens"] = (
                 self.statistics.get("tp_route_adopted_tokens", 0) + disagreeing)
-        return scores.gather(dim, leader), leader
+        return adopted_scores, leader
 
     def __torch_dispatch__(self, op, types, args=(), kwargs=None):
         kwargs = kwargs or {}
