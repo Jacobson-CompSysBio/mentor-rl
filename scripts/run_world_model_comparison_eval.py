@@ -146,7 +146,7 @@ def main():
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--method-id", required=True)
     parser.add_argument("--export-dir", type=Path, required=True)
-    parser.add_argument("--evaluated-stage", choices=("s0", "s1", "s2"), required=True)
+    parser.add_argument("--evaluated-stage", choices=("s0", "s1", "s2", "s3"), required=True)
     parser.add_argument("--split", choices=("validation", "test"), required=True)
     parser.add_argument("--validation-report", type=Path)
     parser.add_argument("--output-dir", type=Path, required=True)

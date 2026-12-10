@@ -399,7 +399,7 @@ def schedule_evaluation(plan_path, plan, arm, stage, *, split="validation", eval
     settings = plan["evaluation"][spec["model"]]
     count = settings["replicas"]
     evaluated_stage = evaluated_stage or stage
-    if (split not in {"validation", "test"} or evaluated_stage not in {"s0", "s1", "s2"}
+    if (split not in {"validation", "test"} or evaluated_stage not in {"s0", "s1", "s2", "s3"}
             or int(evaluated_stage[1:]) > int(stage[1:])
             or split == "validation" and evaluated_stage != stage):
         raise ValueError("Evaluation split or curriculum stage is invalid")
@@ -765,7 +765,7 @@ def execute(plan_path, plan, arm, stage, action):
                 for evaluated in range(int(stage[1:]) + 1):
                     schedule_evaluation(plan_path, plan, arm, stage, split="test", evaluated_stage=f"s{evaluated}")
                 next_stage = f"s{int(stage[1:]) + 1}"
-                if stage != "s2" and training_requested(plan, arm, next_stage):
+                if (stage in {"s0", "s1"} or next_stage in plan.get("stage_configs", {})) and training_requested(plan, arm, next_stage):
                     submit(plan_path, plan, arm, next_stage, "train")
         else:
             raise ValueError(f"Unknown action {action}")

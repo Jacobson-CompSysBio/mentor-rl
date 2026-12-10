@@ -26,7 +26,7 @@ export NATIVE_OUTPUT_ROOT="${NATIVE_OUTPUT_ROOT:?}"
 # The preflight below checks the node count against the arm's DP size.
 [[ "${SLURM_NTASKS:-0}" == "$(( 8 * ${SLURM_JOB_NUM_NODES:-${SLURM_NNODES:-0}} ))" ]] || die "Native qualification requires eight ranks per node."
 case "${STAGE}:${METHOD_ID}" in
-  s0:oss120b-s0-full|s0:inkling-s0-lora-r32|s0:inkling-s0-full|s1:oss120b-s1-full|s2:oss120b-s2-full|s2:oss120b-s2-lora-r32) ;;
+  s0:oss120b-s0-full|s0:inkling-s0-lora-r32|s0:inkling-s0-full|s1:oss120b-s1-full|s2:oss120b-s2-full|s2:oss120b-s2-lora-r32|s3:oss120b-s3-full) ;;
   *) die "Unsupported native qualification stage/arm." ;;
 esac
 export COMPARISON_PYTHON="${COMPARISON_PYTHON:-/lustre/orion/syb111/proj-shared/Personal/krusepi/environments/mentor-hf-moe/bin/python}"
@@ -77,7 +77,7 @@ unset RESUME_CHECKPOINT EXPORT_DIR RESUME_STATE_SHA256 RESUME_COMPLETE_SHA256
 arguments=(--config "${RUN_CONFIG}" --method-id "${METHOD_ID}"
   --source-receipt "${SOURCE_RECEIPT}" --snapshot-sha256 "${SOURCE_RECEIPT_SHA256}"
   --matrix-sha256 "${MATRIX_SHA256}" --training-dir "${OUTPUT_DIR}")
-if [[ "${STAGE}" == s1 || "${STAGE}" == s2 ]]; then
+if [[ "${STAGE}" == s1 || "${STAGE}" == s2 || "${STAGE}" == s3 ]]; then
   arguments+=(--parent-export "${PARENT_EXPORT:?}" --parent-validation-report "${PARENT_VALIDATION_REPORT:?}")
   [[ "$(sha256sum "${PARENT_EXPORT}/comparison_export.json" | awk '{print $1}')" == "${PARENT_EXPORT_SHA256:?}" ]] || die "Parent export identity changed."
   [[ "$(sha256sum "${PARENT_VALIDATION_REPORT}" | awk '{print $1}')" == "${PARENT_VALIDATION_SHA256:?}" ]] || die "Parent validation identity changed."
@@ -90,7 +90,7 @@ source scripts/check_comparison_nodes.sh
 "${COMPARISON_PYTHON}" scripts/qualify_world_model_comparison_native.py "${arguments[@]}" \
   --preflight-only --output "${QUALIFICATION_EVIDENCE_DIR}/preflight.json"
 bash world_model_comparison.slurm
-if [[ "${STAGE}" == s1 || "${STAGE}" == s2 ]]; then
+if [[ "${STAGE}" == s1 || "${STAGE}" == s2 || "${STAGE}" == s3 ]]; then
   export RESUME_CHECKPOINT="${OUTPUT_DIR}/checkpoint-step-000003"
   [[ -f "${RESUME_CHECKPOINT}/CHECKPOINT_COMPLETE" ]] || die "The third-update checkpoint is incomplete."
   cp "${RESUME_CHECKPOINT}/comparison_state.json" "${pilot_directory}/resume_source.json"

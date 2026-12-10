@@ -23,7 +23,7 @@ if [[ -f .env ]]; then
 fi
 export MODE="${MODE:-smoke}" STAGE="${STAGE:-s0}"
 [[ "${MODE}" == smoke || "${MODE}" == pilot || "${MODE}" == train ]] || die "MODE must be smoke, pilot, or train."
-[[ "${STAGE}" == s0 || "${STAGE}" == s1 || "${STAGE}" == s2 ]] || die "STAGE must be s0, s1, or s2."
+[[ "${STAGE}" == s0 || "${STAGE}" == s1 || "${STAGE}" == s2 || "${STAGE}" == s3 ]] || die "STAGE must be s0, s1, s2, or s3."
 export METHOD_ID="${METHOD_ID:?METHOD_ID is required}"
 export RUN_CONFIG="${RUN_CONFIG:-config/world_model_${STAGE}_model_comparison.json}"
 export MATRIX_SHA256="${MATRIX_SHA256:?Use the submission helper to pin the config.}"

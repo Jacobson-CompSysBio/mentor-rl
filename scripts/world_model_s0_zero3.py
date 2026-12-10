@@ -40,9 +40,9 @@ def load_matrix(path: Path, expected_sha256: str | None = None):
     if stage == "s0":
         if matrix["initialization"] != "original_model_weights_no_curriculum_parent":
             raise ValueError("S0 comparison arms must start from original model weights")
-    elif stage in {"s1", "s2"}:
+    elif stage in {"s1", "s2", "s3"}:
         if (matrix["initialization"] != "previous_stage_export"
-                or matrix.get("parent_stage") != {"s1": "s0", "s2": "s1"}[stage]):
+                or matrix.get("parent_stage") != f"s{int(stage[1:]) - 1}"):
             raise ValueError("Curriculum training requires the preceding stage's export")
     else:
         raise ValueError("Unsupported curriculum stage")
@@ -64,6 +64,14 @@ def load_matrix(path: Path, expected_sha256: str | None = None):
             pin = matrix[key]
             if file_sha256(ROOT / pin["path"]) != pin["sha256"]:
                 raise ValueError(f"The pinned comparison {key} changed")
+    if stage == "s3":
+        parent = json.loads((ROOT / matrix["previous_training_recipe"]["path"]).read_text())
+        parent_arm = select_arm(parent, matrix["arms"][0]["parent_method_id"])
+        arm = matrix["arms"][0]
+        if (matrix["shared_settings"] != parent["shared_settings"] or matrix["zero3"] != parent["zero3"]
+                or any(arm[key] != parent_arm[key] for key in
+                       ("model", "mode", "lora", "implementation", "learning_rate", "proposed_topology"))):
+            raise ValueError("The S3 full fine-tune changed the qualified S2 training recipe")
     from scripts.world_model_comparison_data import resolve_baseline
     return matrix, resolve_baseline(matrix, json.loads(baseline.read_text()))
 
@@ -138,6 +146,12 @@ def cache_identity(matrix: dict, baseline: dict, model_name: str) -> dict:
                     "runtime/world_model/" + helper,
                 )
             }
+        elif matrix["stage"] == "s3":
+            identity["s3_renderer_sha256"] = {name: file_sha256(ROOT / name) for name in (
+                "runtime/world_model/s2_3_tokens.py", "runtime/world_model/s2_production_adapter.py",
+                "runtime/world_model/s3/training.py", "runtime/world_model/s3/traces.py",
+                "runtime/world_model/s3/contract.py",
+            )}
     return identity
 
 

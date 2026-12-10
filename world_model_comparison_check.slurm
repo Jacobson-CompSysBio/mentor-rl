@@ -16,7 +16,7 @@ die() { echo "[ERROR] $*" >&2; exit 2; }
 cd "${SLURM_SUBMIT_DIR:-$(pwd)}"
 [[ -f scripts/train_sft_s0_zero3.py ]] || die "Submit from the mentor-rl root."
 STAGE="${STAGE:-s0}"
-[[ "${STAGE}" == s0 || "${STAGE}" == s1 || "${STAGE}" == s2 ]] || die "STAGE must be s0, s1, or s2."
+[[ "${STAGE}" == s0 || "${STAGE}" == s1 || "${STAGE}" == s2 || "${STAGE}" == s3 ]] || die "STAGE must be s0, s1, s2, or s3."
 RUN_CONFIG="${RUN_CONFIG:-config/world_model_${STAGE}_model_comparison.json}"
 args=(--config "${RUN_CONFIG}" --prepare-only)
 args+=(--cache-workers "${CACHE_WORKERS:-${SLURM_CPUS_PER_TASK:-1}}")
