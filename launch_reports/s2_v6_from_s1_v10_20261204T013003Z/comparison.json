@@ -1,0 +1,157 @@
+{
+ "schema_version": "mentor-rl-curriculum-model-comparison-v1",
+ "status": "approved_s1_v10_initialization",
+ "baseline_config": "data/world_model_v4/corpora/s2_production_v6_8k_handoff/training_data.json",
+ "initialization": "previous_stage_export",
+ "shared_settings": {
+  "global_batch_size": 184,
+  "num_train_epochs": 1,
+  "max_length": 8192,
+  "seed": 900913,
+  "loss_contract": "multiplex_sft_v3",
+  "lr_scheduler_type": "cosine",
+  "warmup_ratio": 0.03,
+  "weight_decay": 0,
+  "max_grad_norm": 1,
+  "precision": "bf16",
+  "reasoning_effort": "low",
+  "truncation_allowed": false,
+  "packing": false,
+  "checkpoint_selection": "validation_only",
+  "sealed_test": "after_validation_gate_passes",
+  "warmup_rounding": "ceil",
+  "checkpoint_policy": "best_validation_and_final",
+  "activation_checkpointing": "reentrant_with_routing_check_v1",
+  "optimizer": "AdamW",
+  "adam_betas": [
+   0.9,
+   0.999
+  ],
+  "adam_epsilon": 1e-08,
+  "inkling_full_expert_backward": "bounded_tensor_gradients_v1",
+  "final_batch_policy": "pad_zero_weight",
+  "eval_steps": 200,
+  "activation_checkpointing_overrides": {
+   "gpt_oss_120b": "reentrant_with_routing_replay_v2"
+  },
+  "recovery_checkpoint": {
+   "interval_seconds": 1200,
+   "keep": 2,
+   "save_first_update": true
+  },
+  "gpt_oss_memory_policy": "bounded_attention_and_loss_v1"
+ },
+ "models": {
+  "gpt_oss_120b": {
+   "path": "../models/gpt-oss-120b-bf16",
+   "model_type": "gpt_oss",
+   "reasoning_field": "thinking",
+   "config_sha256": "8760a655ceb653e953eba13d8e0d68ba1dcb98b78a2444e155394643e5775fdb",
+   "index_sha256": "d0e10a3e2c523dc05bde5c6fc2235b5dd88e3f366329d3b97793ad4c6b854ab8"
+  }
+ },
+ "arms": [
+  {
+   "method_id": "oss120b-s2-lora-r32",
+   "model": "gpt_oss_120b",
+   "mode": "lora",
+   "implementation": "zero3",
+   "learning_rate": 0.0001,
+   "lora": {
+    "rank": 32,
+    "alpha": 64,
+    "dropout": 0,
+    "targets": [
+     "q_proj",
+     "k_proj",
+     "v_proj",
+     "o_proj"
+    ]
+   },
+   "proposed_topology": {
+    "tp": 8,
+    "pp": 1,
+    "dp": 184,
+    "micro_batch_size": 1,
+    "gradient_accumulation_steps": 1,
+    "zero_stage": 3
+   },
+   "parent_method_id": "oss120b-s1-lora-r32"
+  },
+  {
+   "method_id": "oss120b-s2-full",
+   "model": "gpt_oss_120b",
+   "mode": "full",
+   "implementation": "zero3",
+   "learning_rate": 1e-05,
+   "lora": null,
+   "proposed_topology": {
+    "tp": 8,
+    "pp": 1,
+    "dp": 184,
+    "micro_batch_size": 1,
+    "gradient_accumulation_steps": 1,
+    "zero_stage": 3
+   },
+   "parent_method_id": "oss120b-s1-full"
+  }
+ ],
+ "baseline_config_sha256": "03e602230ddeb236c92cb151da61ec004248a27f0801d596d17ce342edcf6c15",
+ "trainer": "scripts/train_sft_s0_zero3.py",
+ "zero3": {
+  "offload_optimizer": true,
+  "reduce_bucket_size": 8000000,
+  "prefetch_bucket_size": 0,
+  "param_persistence_threshold": 0,
+  "max_live_parameters": 50000000,
+  "sub_group_size": 50000000,
+  "overlap_comm": false
+ },
+ "tested_stack": {
+  "torch": "2.8.0",
+  "transformers": "5.14.0",
+  "deepspeed": "0.18.0",
+  "peft": "0.19.1"
+ },
+ "cache_root": "data/world_model_v4/cache/s2_production_v6_8k",
+ "output_root": "data/world_model_v4/checkpoints/s2_v6_from_s1_v10/20261203T183223Z",
+ "stage": "s2",
+ "corpus_version": "v6",
+ "parent_stage": "s1",
+ "hyperparameter_rationale": {
+  "inheritance": "Keep the preceding comparison objective, batch size, fine-tuning hyperparameters, and recovery policy.",
+  "validation": "Select on lattice validation and score the separately frozen lattice promotion panel.",
+  "initialization": "Use the verified same-method S1 v10 checkpoints for this comparison. The S2 v6 corpus still uses S1 v11 replay."
+ },
+ "validation_source": "lattice_validation",
+ "previous_training_recipe": {
+  "path": "config/world_model_s2_model_comparison_v5.json",
+  "sha256": "7c7a754e7b7786f18f843821f4e61ed20f27b4247b973cad5a7c01d600caba39"
+ },
+ "qualified_parent_recipe": {
+  "path": "config/world_model_s1_model_comparison.json",
+  "sha256": "8b18f1eeb08031d5afc075789a00a849887197738adce2e11f9bd625aec3e440"
+ },
+ "generation_evaluation_config": {
+  "path": "data/world_model_v4/corpora/s2_production_v6_8k_handoff/generation.json",
+  "sha256": "2950b2afb0cce6e68b35b9d91aee153c17e403aef8ed67efabe301c7132071b2"
+ },
+ "common_training_methods": [
+  "oss120b-s2-lora-r32",
+  "oss120b-s2-full"
+ ],
+ "lattice_promotion": {
+  "path": "data/world_model_v4/eval/s2_production_v6_8k/manifest.json",
+  "sha256": "3a56355a5d7f22ad9cad6ba75921f999df192d1e6039698ed055599c3c92f492"
+ },
+ "parent_corpus_manifest_sha256": "c9ee2b1fe0e5673eed95ad0e99e2f405e58a41c51ef746eccc74a94d17af9146",
+ "native_s1_lora_parent": {
+  "export_sha256": "e6dd8fa47d127cec46b56dfc26c698cebc3ba2057bbc7ba73fb7ffe5b30d734c",
+  "verification": {
+   "path": "diagnostics/s2_training_preparation/parent_verification.json",
+   "sha256": "69fec8118d158ea727c9fc268cb59f1029ca4e46de0eeb1105291ea86324775a"
+  },
+  "gate_profile": "structured_95_v1",
+  "minimum_structured_accuracy": 0.95
+ }
+}

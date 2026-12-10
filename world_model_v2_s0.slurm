@@ -49,10 +49,14 @@ S0_METHOD_ID="${S0_METHOD_ID:?S0_METHOD_ID is required}"
 CONTRACT_ONLY="${CONTRACT_ONLY:-0}"
 S0_RESUME_SHARDS_ROOT="${S0_RESUME_SHARDS_ROOT:-}"
 S0_GENERATION_ATTEMPTS="${S0_GENERATION_ATTEMPTS:-2}"
-SEGMENT_LOSS_TELEMETRY="${SEGMENT_LOSS_TELEMETRY:-0}"
+SEGMENT_LOSS_TELEMETRY="${SEGMENT_LOSS_TELEMETRY:-1}"
 DIAGNOSTIC_SNAPSHOT_STEPS="${DIAGNOSTIC_SNAPSHOT_STEPS:-}"
 [[ "${SEGMENT_LOSS_TELEMETRY}" == "0" || "${SEGMENT_LOSS_TELEMETRY}" == "1" ]] ||
   die "SEGMENT_LOSS_TELEMETRY must be zero or one."
+# Extra allocated nodes that run the S1 generation alarm while training runs.
+GENERATION_ALARM_NODES="${GENERATION_ALARM_NODES:-0}"
+[[ "${GENERATION_ALARM_NODES}" =~ ^[0-9]+$ ]] || \
+  die "GENERATION_ALARM_NODES must be a whole number."
 
 # Train mode includes teacher-forced validation loss.
 # Test mode generates answers and then measures exact mapping accuracy.
@@ -63,11 +67,68 @@ case "${JOB_MODE}" in
     ;;
   *) die "JOB_MODE must be train or test." ;;
 esac
+[[ "${JOB_MODE}" == "train" || "${GENERATION_ALARM_NODES}" == "0" ]] || \
+  die "The generation alarm runs only beside training."
 [[ "${CONTRACT_ONLY}" == "0" || "${CONTRACT_ONLY}" == "1" ]] || \
   die "CONTRACT_ONLY must be zero or one."
 
+# A production S1 submission can require proof from its completed alarm smoke.
+if [[ -n "${S1_ALARM_SMOKE_LAUNCH:-}" ]]; then
+  [[ "${JOB_MODE}" == train && "${CONTRACT_ONLY}" == 0 && "${GENERATION_ALARM_NODES}" -gt 0 ]] || \
+    die "An alarm smoke receipt requires a production training allocation with alarm nodes."
+  /usr/bin/python3.11 - "${S1_ALARM_SMOKE_LAUNCH}" "${S1_ALARM_SMOKE_LAUNCH_SHA256:?}" \
+    "${RUN_CONFIG}" "${GENERATION_ALARM_MATRIX:?}" "${GENERATION_ALARM_NODES}" <<'PYVERIFY'
+import hashlib
+import json
+import math
+from pathlib import Path
+import sys
+
+def sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+path, digest, run_config, matrix, alarm_nodes = sys.argv[1:]
+path = Path(path).resolve()
+root = Path.cwd().resolve()
+require(path.is_relative_to(root / "launch_reports") and sha256(path) == digest,
+        "The pinned S1 alarm launch receipt changed")
+launch = json.loads(path.read_text())
+require(launch["repository"] == str(root)
+        and Path(run_config).resolve() == root / launch["training_config"]
+        and Path(matrix).resolve() == root / launch["alarm_matrix"]
+        and int(alarm_nodes) == launch["alarm_nodes"], "The S1 training or alarm configuration changed")
+for name, expected in launch["source_sha256"].items():
+    source = (root / name).resolve()
+    require(source.is_relative_to(root) and sha256(source) == expected, f"Frozen source changed: {name}")
+smoke = launch["smoke"]
+result = root / smoke["output"]
+panel = json.loads((result / "panel.json").read_text())
+servers = json.loads((result / "servers_exited.json").read_text())
+require(panel["panel_id"] == smoke["panel_id"] and panel["runner_sha256"] == smoke["runner_sha256"]
+        and servers["exit_code"] == 0, "The S1 alarm smoke did not finish on its pinned panel")
+for step in smoke["steps"]:
+    report = json.loads((result / f"step-{step:06d}" / "report.json").read_text())
+    accuracy = report["generation_metrics"]["generation/structured_accuracy"]
+    require(report["step"] == step and report["run_id"] == smoke["run_id"]
+            and report["is_final"] is (step == smoke["final_step"])
+            and report["panel_identity"]["panel_id"] == smoke["panel_id"]
+            and report["runner_sha256"] == smoke["runner_sha256"]
+            and math.isfinite(accuracy) and 0 <= accuracy <= 1,
+            f"The S1 alarm smoke report for step {step} is missing or invalid")
+print(f"Verified S1 alarm smoke job {smoke['job_id']} on panel {smoke['panel_id']}")
+PYVERIFY
+fi
+
 contract_env="$(mktemp "${TMPDIR:-/tmp}/wm2-s0-contract.XXXXXX")"
 TEST_MODEL_STAGING_DIR=""
+ALARM_DIR=""
+ALARM_DIR_DONE=""
+ALARM_COORDINATOR_PID=""
 
 # Remove the temporary contract file after either mode exits.
 # Remove an incomplete test model copy only from the default cache root.
@@ -76,6 +137,10 @@ cleanup_launcher() {
   if [[ -n "${TEST_MODEL_STAGING_DIR}" && \
         "${TEST_MODEL_STAGING_DIR}" == "/mnt/bb/${USER}/mentor_model_cache/"* ]]; then
     rm -rf -- "${TEST_MODEL_STAGING_DIR}"
+  fi
+  # A train job that exits early still completes its shared W&B run.
+  if [[ -n "${ALARM_DIR}" ]]; then
+    finish_generation_alarm failed 600 || true
   fi
 }
 trap cleanup_launcher EXIT
@@ -600,6 +665,25 @@ export S0_TRACKING_MODE S0_WANDB_ENTITY
 [[ "${S0_TRAIN_MODE}" == "lora" ]] || \
   die "The canonical S0 train mode must be LoRA."
 
+# The alarm panel comes from a pinned S1 comparison matrix. The matrix pins
+# this run config, so the config cannot pin the matrix; the submission does.
+ALLOCATED_NODES="$((NUM_NODES + GENERATION_ALARM_NODES))"
+ALARM_RUNNER="${REPO_ROOT}/scripts/run_world_model_s1_validation_alarm.py"
+GENERATION_ALARM_RUNNER_SHA256=none
+if (( GENERATION_ALARM_NODES > 0 )); then
+  : "${GENERATION_ALARM_MATRIX:?GENERATION_ALARM_MATRIX is required with alarm nodes}"
+  : "${GENERATION_ALARM_MATRIX_SHA256:?GENERATION_ALARM_MATRIX_SHA256 is required with alarm nodes}"
+  [[ -f "${GENERATION_ALARM_MATRIX}" && \
+     "$(sha256sum "${GENERATION_ALARM_MATRIX}" | awk '{print $1}')" == \
+     "${GENERATION_ALARM_MATRIX_SHA256}" ]] || \
+    die "The generation alarm matrix differs from its pin."
+  [[ -f "${ALARM_RUNNER}" ]] || die "The generation alarm runner is absent."
+  GENERATION_ALARM_RUNNER_SHA256="$(sha256sum "${ALARM_RUNNER}" | awk '{print $1}')"
+  GENERATION_ALARM_FINISH_SECONDS="${GENERATION_ALARM_FINISH_SECONDS:-7200}"
+  require_positive_integer GENERATION_ALARM_FINISH_SECONDS \
+    "${GENERATION_ALARM_FINISH_SECONDS}"
+fi
+
 # Add the scheduler identity to this execution and its output path.
 if [[ "${CONTRACT_ONLY}" == "1" ]]; then
   execution_id="${SLURM_JOB_ID:-JOB-ID}"
@@ -624,10 +708,11 @@ echo "W&B entity: ${S0_WANDB_ENTITY}"
 
 # Require an allocation that matches the selected topology.
 if [[ "${CONTRACT_ONLY}" == "0" ]]; then
-  [[ "${SLURM_NNODES:-}" == "${NUM_NODES}" ]] || \
-    die "The allocated node count differs from the run contract."
-  [[ "${SLURM_NTASKS:-}" == "${WORLD_SIZE_EXPECTED}" ]] || \
-    die "The allocated rank count differs from the run contract."
+  [[ "${SLURM_NNODES:-}" == "${ALLOCATED_NODES}" ]] || \
+    die "The allocated node count differs from the run contract and alarm nodes."
+  [[ "${SLURM_NTASKS:-}" == \
+     "$((WORLD_SIZE_EXPECTED + GENERATION_ALARM_NODES * RANKS_PER_NODE))" ]] || \
+    die "The allocated rank count differs from the run contract and alarm nodes."
   allocated_ranks_per_node="${SLURM_NTASKS_PER_NODE:-${SLURM_TASKS_PER_NODE:-}}"
   allocated_ranks_per_node="${allocated_ranks_per_node%%(*}"
   [[ "${allocated_ranks_per_node}" == "${RANKS_PER_NODE}" ]] || \
@@ -727,6 +812,10 @@ printf '%s\n' \
   "training_code_sha256=${S0_TRAINING_CODE_SHA256}" \
   "segment_loss_telemetry=${SEGMENT_LOSS_TELEMETRY}" \
   "diagnostic_snapshot_steps=${DIAGNOSTIC_SNAPSHOT_STEPS}" \
+  "generation_alarm_nodes=${GENERATION_ALARM_NODES}" \
+  "generation_alarm_matrix=${GENERATION_ALARM_MATRIX:-none}" \
+  "generation_alarm_matrix_sha256=${GENERATION_ALARM_MATRIX_SHA256:-none}" \
+  "generation_alarm_runner_sha256=${GENERATION_ALARM_RUNNER_SHA256}" \
   "nodes=${NUM_NODES}" \
   "ranks_per_node=${RANKS_PER_NODE}" \
   "world_size=${WORLD_SIZE_EXPECTED}" \
@@ -760,7 +849,7 @@ ulimit -c 0
 
 # Remove only ROCm-SMI state that the current user owns.
 echo "Clear user-owned ROCm-SMI state before the first torch import."
-srun --nodes="${NUM_NODES}" --ntasks="${NUM_NODES}" --ntasks-per-node=1 \
+srun --nodes="${ALLOCATED_NODES}" --ntasks="${ALLOCATED_NODES}" --ntasks-per-node=1 \
   --cpu-bind=none bash -c '
   set -euo pipefail
   shopt -s nullglob
@@ -821,11 +910,20 @@ export WANDB_RESUME=allow WANDB_DIR="${OUTPUT_DIR}/wandb"
 export WANDB_HTTP_TIMEOUT="${WANDB_HTTP_TIMEOUT:-180}"
 export http_proxy="${http_proxy:-http://proxy.ccs.ornl.gov:3128}"
 export https_proxy="${https_proxy:-${http_proxy}}"
+# The generation alarm writes into this run, so both use W&B shared mode.
+WANDB_SHARED_RUN="$(( GENERATION_ALARM_NODES > 0 ? 1 : 0 ))"
+export WANDB_SHARED_RUN
+
+# Train on the first NUM_NODES hosts; any remaining hosts run the alarm.
+mapfile -t ALLOCATED_NODELIST < <(scontrol show hostnames "${SLURM_JOB_NODELIST}")
+[[ "${#ALLOCATED_NODELIST[@]}" -eq "${ALLOCATED_NODES}" ]] || \
+  die "The allocated node list is incomplete."
+NODELIST=("${ALLOCATED_NODELIST[@]:0:NUM_NODES}")
+ALARM_NODELIST=("${ALLOCATED_NODELIST[@]:NUM_NODES}")
+TRAIN_HOSTS="$(IFS=,; echo "${NODELIST[*]}")"
+ALARM_HOSTS="$(IFS=,; echo "${ALARM_NODELIST[*]}")"
 
 # Select the head node and one deterministic first port.
-mapfile -t NODELIST < <(scontrol show hostnames "${SLURM_JOB_NODELIST}")
-[[ "${#NODELIST[@]}" -eq "${NUM_NODES}" ]] || \
-  die "The allocated node list is incomplete."
 HEAD_NODE="${NODELIST[0]}"
 MASTER_ADDR="$(getent hosts "${HEAD_NODE}-hsn0" | awk 'NR == 1 {print $1}')"
 if [[ -z "${MASTER_ADDR}" ]]; then
@@ -932,7 +1030,7 @@ export TRITON_CACHE_DIR="/mnt/bb/${USER}/mentor_triton/${SLURM_JOB_ID}"
 
 # Import torch once on each node after the cleanup.
 echo "Check the Python and ROCm stack on each node."
-srun --nodes="${NUM_NODES}" --ntasks="${NUM_NODES}" --ntasks-per-node=1 \
+srun --nodes="${ALLOCATED_NODES}" --ntasks="${ALLOCATED_NODES}" --ntasks-per-node=1 \
   --gpus-per-task=1 --cpu-bind=none --gpu-bind=closest \
   python -c 'import socket, torch, transformers, peft, accelerate, datasets, trl; assert torch.cuda.is_available(); print("python_rocm_ready host={} torch={} gpu_count={}".format(socket.gethostname(), torch.__version__, torch.cuda.device_count()), flush=True)'
 
@@ -942,7 +1040,7 @@ mkdir -p "${rank_receipt_dir}"
 export rank_receipt_dir
 echo "Check all allocated ranks."
 run_rank_preflight() {
-  srun --nodes="${NUM_NODES}" --ntasks="${WORLD_SIZE_EXPECTED}" \
+  srun --nodelist="${TRAIN_HOSTS}" --nodes="${NUM_NODES}" --ntasks="${WORLD_SIZE_EXPECTED}" \
     --ntasks-per-node="${RANKS_PER_NODE}" --gpus-per-task=1 \
     --cpu-bind=none --gpu-bind=closest --kill-on-bad-exit=1 bash -c '
     set -euo pipefail
@@ -1100,9 +1198,88 @@ else
 fi
 [[ "${BF16}" != "1" ]] || train_args+=(--bf16)
 
+# The S1 generation alarm runs on the extra nodes while training runs. One
+# server per alarm node loads the base model once from its verified source
+# path, so the alarm nodes skip the burst-buffer stage, and swaps in each
+# diagnostic snapshot, then the final adapter. A coordinator on this host scores each step
+# and logs the ten generation/* metrics into this run's W&B record. An alarm
+# failure never stops training; a missing final report fails the job at the end.
+start_generation_alarm() {
+  ALARM_DIR="${OUTPUT_DIR}/generation_alarm"
+  mkdir -p "${ALARM_DIR}"
+  local common=(
+    --run-root "${OUTPUT_DIR}" --output "${ALARM_DIR}" --run-id "${S0_RUN_ID}"
+    --matrix "${GENERATION_ALARM_MATRIX}"
+    --matrix-sha256 "${GENERATION_ALARM_MATRIX_SHA256}"
+    --baseline-config-sha256 "${S0_RUN_CONFIG_SHA256}"
+    --tokenizer-path "${TOKENIZER_PATH}" --shard-count "${GENERATION_ALARM_NODES}"
+  )
+  (
+    status=0
+    srun --nodelist="${ALARM_HOSTS}" --nodes="${GENERATION_ALARM_NODES}" \
+      --ntasks="${GENERATION_ALARM_NODES}" --ntasks-per-node=1 \
+      --gpus-per-task="${GPUS_PER_NODE}" \
+      --cpus-per-task="$((RANKS_PER_NODE * ${SLURM_CPUS_PER_TASK:-7}))" \
+      --cpu-bind=none --accel-bind=none --kill-on-bad-exit=1 bash -c '
+      set -euo pipefail
+      export HF_HOME="${HF_HOME}/alarm" TRITON_CACHE_DIR="${TRITON_CACHE_DIR}/alarm"
+      export PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True"
+      export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK}"
+      mkdir -p "${HF_HOME}" "${TRITON_CACHE_DIR}"
+      exec env -u WANDB_API_KEY WANDB_MODE=disabled \
+        python "$@" --shard-index "${SLURM_PROCID}"
+    ' bash "${ALARM_RUNNER}" serve "${common[@]}" \
+      --base-model-path "${MODEL_PATH}" \
+      > "${ALARM_DIR}/servers.log" 2>&1 || status=$?
+    printf '{"exit_code": %d}\n' "${status}" > "${ALARM_DIR}/servers_exited.json"
+  ) &
+  python "${ALARM_RUNNER}" coordinate "${common[@]}" --publish-wandb \
+    --wandb-entity "${S0_WANDB_ENTITY}" --wandb-project "${WANDB_PROJECT}" \
+    > "${ALARM_DIR}/coordinator.log" 2>&1 &
+  ALARM_COORDINATOR_PID=$!
+  # Let a cancelled job reach the exit hook, which completes the W&B run.
+  trap 'exit 143' TERM HUP
+  echo "Generation alarm: ${GENERATION_ALARM_NODES} nodes (${ALARM_HOSTS}); logs in ${ALARM_DIR}"
+}
+
+# Tell the alarm how training ended and wait for its coordinator. Complete the
+# shared W&B run here if the coordinator could not.
+finish_generation_alarm() {
+  local status="$1"
+  local limit="$2"
+  local marker="${ALARM_DIR}/training_finished.json"
+  local waited=0
+  local exit_code=1
+  if [[ "${status}" == "complete" ]]; then
+    exit_code=0
+    printf '{"status": "complete", "final_step": %d}\n' "${TRAIN_TOTAL_STEPS}" > "${marker}.tmp"
+  else
+    printf '{"status": "failed"}\n' > "${marker}.tmp"
+  fi
+  mv -f "${marker}.tmp" "${marker}"
+  echo "Wait up to ${limit} s for the generation alarm after ${status} training."
+  while kill -0 "${ALARM_COORDINATOR_PID}" 2>/dev/null && (( waited < limit )); do
+    sleep 30
+    waited=$((waited + 30))
+  done
+  if kill -0 "${ALARM_COORDINATOR_PID}" 2>/dev/null; then
+    echo "[WARN] The generation alarm coordinator did not finish; stop it." >&2
+    kill "${ALARM_COORDINATOR_PID}" 2>/dev/null || true
+  fi
+  wait "${ALARM_COORDINATOR_PID}" 2>/dev/null || true
+  if [[ ! -f "${ALARM_DIR}/wandb_finalized.json" ]]; then
+    timeout --kill-after=60 900 python "${ALARM_RUNNER}" finalize \
+      --output "${ALARM_DIR}" --run-id "${S0_RUN_ID}" --exit-code "${exit_code}" \
+      --wandb-entity "${S0_WANDB_ENTITY}" --wandb-project "${WANDB_PROJECT}" || \
+      echo "[WARN] Could not complete the shared W&B run ${S0_RUN_ID}." >&2
+  fi
+  ALARM_DIR_DONE="${ALARM_DIR}"
+  ALARM_DIR=""
+}
+
 # Launch one process for each selected rank.
 launch_training() {
-  srun --nodes="${NUM_NODES}" --ntasks="${WORLD_SIZE_EXPECTED}" \
+  srun --nodelist="${TRAIN_HOSTS}" --nodes="${NUM_NODES}" --ntasks="${WORLD_SIZE_EXPECTED}" \
     --ntasks-per-node="${RANKS_PER_NODE}" --gpus-per-task=1 \
     --cpus-per-task="${SLURM_CPUS_PER_TASK:-7}" --cpu-bind=none \
     --gpu-bind=closest --kill-on-bad-exit=1 bash -c '
@@ -1136,6 +1313,10 @@ launch_training() {
     python "${trainer}" "$@"
   ' bash "${TRAINER_PATH}" "${train_args[@]}"
 }
+
+if (( GENERATION_ALARM_NODES > 0 )); then
+  start_generation_alarm
+fi
 
 # Retry once on a new port only before distributed readiness.
 echo "Start ${S0_METHOD_ID}."
@@ -1181,4 +1362,24 @@ payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 if payload.get("status") != "complete":
     raise SystemExit("The train exposure receipt is not complete")
 PY
+
+if (( GENERATION_ALARM_NODES > 0 )); then
+  finish_generation_alarm complete "${GENERATION_ALARM_FINISH_SECONDS}"
+  final_alarm="${ALARM_DIR_DONE}/step-$(printf '%06d' "${TRAIN_TOTAL_STEPS}")"
+  python - "${final_alarm}" "${TRAIN_TOTAL_STEPS}" "${S0_RUN_ID}" <<'PY' || \
+    die "Training completed, but the final generation alarm did not reach W&B. See ${ALARM_DIR_DONE}."
+import json
+from pathlib import Path
+import sys
+
+step_dir, step, run_id = Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+report = json.loads((step_dir / "report.json").read_text())
+published = json.loads((step_dir / "wandb_status.json").read_text())
+if (report.get("step"), report.get("is_final"), report.get("run_id")) != (step, True, run_id):
+    raise SystemExit("The final generation alarm report belongs to another step or run")
+if published.get("status") != "complete":
+    raise SystemExit("The final generation alarm metrics were not logged")
+PY
+  echo "Final generation alarm logged at step ${TRAIN_TOTAL_STEPS}: ${final_alarm}"
+fi
 echo "The S0 train run is complete: ${OUTPUT_DIR}"

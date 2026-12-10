@@ -218,13 +218,18 @@ def initialize_wandb(
     wandb_dir.mkdir(parents=True, exist_ok=True)
     tags = [value.strip() for value in os.environ.get("WANDB_TAGS", "").split(",") if value.strip()]
     run_identity = required_run_identity()
+    # A generation alarm may log into this same run from another process. W&B
+    # shared mode lets both write; training is the primary and uploads config
+    # and files. The alarm coordinator sets the run's final state after the
+    # final-adapter alarm, so a late alarm never writes into a finished run.
+    shared = os.environ.get("WANDB_SHARED_RUN", "0") == "1"
     init_kwargs: dict[str, Any] = {
         "project": os.environ.get("WANDB_PROJECT", "mentor-sft"),
         "group": os.environ.get("WANDB_RUN_GROUP"),
         "name": os.environ.get("WANDB_NAME"),
         "id": os.environ.get("WANDB_RUN_ID"),
         "resume": os.environ.get("WANDB_RESUME", "allow"),
-        "mode": mode,
+        "mode": "shared" if shared else mode,
         "tags": tags,
         "dir": str(wandb_dir),
         "config": {
@@ -263,8 +268,13 @@ def initialize_wandb(
             "init_adapter_sha256": args.init_adapter_sha256,
             "init_adapter_run_id": args.init_adapter_run_id,
             "wandb_version": wandb.__version__,
+            "wandb_shared_with_generation_alarm": shared,
         },
     }
+    if shared:
+        init_kwargs["settings"] = wandb.Settings(
+            x_primary=True, x_label="training", x_update_finish_state=False,
+        )
     entity = os.environ.get("WANDB_ENTITY")
     if entity:
         init_kwargs["entity"] = entity

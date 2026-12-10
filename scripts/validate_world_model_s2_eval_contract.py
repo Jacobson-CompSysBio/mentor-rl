@@ -109,14 +109,27 @@ def _resolve_repo_path(
     *,
     must_exist: bool = True,
 ) -> Path:
-    """Resolve one repository-owned path without allowing escape."""
+    """Resolve source or the explicitly shared data of a frozen snapshot."""
 
     declared = Path(_require_string(value, label))
     path = (declared if declared.is_absolute() else repo_root / declared).resolve()
     try:
         path.relative_to(repo_root)
     except ValueError as error:
-        raise S2EvaluationContractError(f"{label} escapes the repository") from error
+        # Frozen code lives beside the source repository and shares its data
+        # directory. Accept only that declared link, retaining the original
+        # boundary for source files and for nested symlinks outside the data.
+        receipt = repo_root / "snapshot_identity.json"
+        shared_data = None
+        if receipt.is_file() and (repo_root / "data").is_symlink():
+            snapshot = _read_json(receipt, "snapshot identity")
+            source = Path(snapshot.get("source_repository", "/"))
+            if (Path(snapshot.get("snapshot_path", "/")).resolve() == repo_root
+                    and source.is_absolute() and source.parent == repo_root.parent
+                    and (repo_root / "data").resolve() == (source / "data").resolve()):
+                shared_data = (source / "data").resolve()
+        if shared_data is None or not path.is_relative_to(shared_data):
+            raise S2EvaluationContractError(f"{label} escapes the repository") from error
     if must_exist and not path.exists():
         raise S2EvaluationContractError(f"{label} is absent: {path}")
     return path
