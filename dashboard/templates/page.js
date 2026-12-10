@@ -523,6 +523,22 @@ function start() {
     for (const details of scope.querySelectorAll("details.trace")) details.open = button.dataset.open === "1";
   });
 
+  // Update the prompts control even when an individual disclosure is toggled.
+  out.addEventListener("toggle", (event) => {
+    const entries = event.target.parentElement;
+    if (!entries || entries.id !== "shared-prompts") return;
+    const button = entries.closest(".shared-view").querySelector(".shared-toggle");
+    button.textContent = entries.querySelector("details:not([open])") ? "Expand all" : "Collapse all";
+  }, true);
+  out.addEventListener("click", (event) => {
+    const button = event.target.closest(".shared-toggle");
+    if (!button) return;
+    const entries = button.closest(".shared-view").querySelector("#shared-prompts");
+    const open = Boolean(entries.querySelector("details:not([open])"));
+    for (const details of entries.children) details.open = open;
+    button.textContent = open ? "Collapse all" : "Expand all";
+  });
+
   // Ordering by accuracy needs a version whose gate scores each question type.
   const order = document.getElementById("order-types");
   document.getElementById("order-control").hidden = !accuracyBasis(...data.versions);

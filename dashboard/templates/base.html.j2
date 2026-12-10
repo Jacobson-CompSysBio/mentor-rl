@@ -100,6 +100,18 @@ table.changelog td:nth-child(2) { min-width: 260px; }
 .pair-row.code .cell { font: 13px/1.5 var(--mono); }
 .pair-row.masked { opacity: .6; }
 .empty { color: var(--muted); }
+.shared-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 8px 16px; margin: 32px 0 8px; }
+.shared-heading h2 { margin: 0; }
+.shared-toggle { border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px;
+  background: var(--surface); color: var(--accent); font: 600 14px/1.4 var(--sans); cursor: pointer; }
+.shared-toggle:hover { background: var(--chip); }
+.shared-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.shared-view .qtype { margin-top: 0; padding-top: 4px; padding-bottom: 4px; }
+.shared-view .trace:first-child { border-top: 0; }
+.shared-view .trace > summary { color: var(--text); font-size: 15px; padding: 3px 0; }
+.shared-view .pair-row .cell { color: var(--text); font-size: 15px; }
+.shared-view .pair-row.code .cell { font-size: 14px; }
 del { background: var(--del-bg); color: var(--del-text); }
 ins { background: var(--ins-bg); color: var(--ins-text); text-decoration: none; }
 .stages { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 12px; margin-top: 24px; }
@@ -118,7 +130,7 @@ ins { background: var(--ins-bg); color: var(--ins-text); text-decoration: none; 
   .versions .arrow { display: none; }
   .pair-head { display: none; }
   .pair-head, .pair-row { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
-  .cell::before { content: attr(data-side); display: block; font: 11px var(--mono); color: var(--muted); }
+  .cell[data-side]::before { content: attr(data-side); display: block; font: 12px var(--mono); color: var(--muted); }
 }
 .table-wrap { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; background: var(--surface); }
