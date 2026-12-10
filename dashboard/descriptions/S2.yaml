@@ -124,6 +124,28 @@ versions:
     in v1. The validation loss logged during training (1.63) compares the model
     with v1-style reasoning, so it is not comparable with v1's. A v3-style
     validation split (25,128 rows) now exists for re-scoring.
+  v4: >-
+    A rebuild of v3, published 2026-11-24 (s2_production_v4_8k). It keeps v3's
+    394 types at 512 training rows each and the same 37,824 S1 and 12,608 S0
+    replay rows, for 252,160 in all. Two kinds of change. First, the data: 13,630
+    S2 training rows are rebuilt through each family's own generator and
+    validator, inside the 512-row quota. 12,714 of them list their genes in another
+    order, because in 66 types the requests had come almost always sorted, which
+    hid whether an answer keeps the request's order; 444 are contrastive partners
+    (with 92 new anchors) that differ from an existing row in one request field;
+    and 380 are rejected requests built on a valid row's genes, in 12 of the 22
+    reject types. Second, the reasoning of every S2 row: each opens by restating
+    the request, rejections show the check that fails, two-call requests plan both
+    calls, closers give the reason to stop, continue or defer, and the derivations
+    the model got wrong are worked (percentiles by long division, components by
+    reachability, intersections, claim cards). Lists and field values read as
+    prose. Every row passes two checks: no reasoning names a value before the row
+    has shown it, and no type has more than 10% of its reasoning in sentences that
+    name nothing from the row (six family-capability types, which name no gene or
+    layer, are exempt). The median type has 40 distinct reasoning templates, against
+    one in v3; the longest training row is 7,705 tokens. Validation is re-rendered in
+    v4 style (25,144 of 25,216 rows; 72 S2.7 rows the route cannot replay are left
+    out), and test is v1's file, unchanged by hash. Not yet trained.
 
 # Question-type text, keyed by catalog case (S2.9.3). Case names come from the
 # section titles in S2-question-classes.md; add a sentence here to explain one.

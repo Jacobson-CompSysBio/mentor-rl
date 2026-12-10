@@ -148,6 +148,14 @@ def _other_layer(view, fact, same_family=False, pen=False):
     return choices[0]
 
 
+def _ppi_context_layer(view):
+    runtime = MultiplexRuntime(view)
+    layer = next((name for name in view.layer_order if runtime.family_of(name) == 'ppi'), None)
+    if layer is None:
+        raise VariantUnavailable('the coexpression contrast requires a registered PPI layer')
+    return layer
+
+
 def _variant_subjects(view, fact, variant):
     if variant in ('pen_contrast_context', 'two_context_context'):
         other = _other_layer(view, fact, pen=variant == 'pen_contrast_context')
@@ -179,7 +187,11 @@ def _context(view, fact, variant, row_id, index, registry, contract, old_view, s
         if variant == 'duplicate_context':
             observations.append(deepcopy(observations[0]))
     elif variant in ('wrong_layer_context', 'same_family_context') or variant.startswith('partial_'):
-        source['layer_id'] = _other_layer(view, fact, same_family=variant == 'same_family_context')
+        if (variant == 'wrong_layer_context' and fact.layer_family == 'coexpression'
+                and getattr(view, 'store', None) is not None):
+            source['layer_id'] = _ppi_context_layer(view)
+        else:
+            source['layer_id'] = _other_layer(view, fact, same_family=variant == 'same_family_context')
         edge(view, source)
     elif variant == 'wrong_pair_context':
         query = frozenset(fact.gene_ids)

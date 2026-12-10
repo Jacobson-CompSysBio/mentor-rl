@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Verify native TP8/DP184 pilots, including S1 routing and checkpoint resume.
+"""Verify native TP8 pilots, including curriculum routing and resume.
+
+The batch, DP size and node count come from the arm's matrix (one row per
+replica), so the production TP8/DP184 recipe and larger layouts such as
+TP8/DP1024 are qualified the same way.
 
 This diagnostic never submits jobs, changes a training recipe, or qualifies a
 checkpoint for curriculum promotion. Full-size inference is a separate check.
@@ -20,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from scripts.world_model_s0_comparison import file_sha256
 
-ARMS = {"oss120b-s0-full", "oss120b-s1-full", "inkling-s0-lora-r32", "inkling-s0-full"}
+ARMS = {"oss120b-s0-full", "oss120b-s1-full", "oss120b-s2-full", "oss120b-s2-lora-r32", "inkling-s0-lora-r32", "inkling-s0-full"}
 
 
 def read(path):
@@ -40,17 +44,9 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def preflight(config_path, method_id, snapshot_sha256, matrix_sha256, parent_export=None, parent_report=None):
-    from scripts.train_sft_s0_zero3 import code_identity
-    from scripts.world_model_s0_zero3 import cache_location, load_matrix, read_cache, select_arm
-
-    started = time.monotonic()
-    require(method_id in ARMS, "Unsupported native qualification arm")
-    require(os.environ.get("SLURM_JOB_ID", "").isdigit(), "A native pilot requires an actual Slurm job")
-    require(int(os.environ.get("SLURM_JOB_NUM_NODES", os.environ.get("SLURM_NNODES", "0"))) == 184,
-            "Native qualification requires exactly 184 nodes")
-    require(int(os.environ.get("SLURM_NTASKS", "0")) == 1472, "Native qualification requires 1472 ranks")
-    identity_path = ROOT / "snapshot_identity.json"
+def checked_source_receipt(config_path, snapshot_sha256, matrix_sha256, source_receipt=None):
+    """Bind canonical-checkout launches or historical snapshots to one receipt."""
+    identity_path = Path(source_receipt or ROOT / "snapshot_identity.json").resolve()
     require(file_sha256(identity_path) == snapshot_sha256, "The pinned snapshot identity changed")
     snapshot = read(identity_path)
     require(Path(snapshot["snapshot_path"]).resolve() == ROOT, "Snapshot source path differs from this launcher")
@@ -62,27 +58,47 @@ def preflight(config_path, method_id, snapshot_sha256, matrix_sha256, parent_exp
                 f"Unexpected frozen source path: {name}")
         require(file_sha256(path) == digest, f"Frozen source changed: {name}")
     config_path = Path(config_path).resolve()
-    require(config_path.is_relative_to(ROOT), "Use the matrix copied into this frozen snapshot")
+    require(config_path.is_relative_to(ROOT), "Use the matrix in this pinned source checkout")
     require(sources.get(str(config_path.relative_to(ROOT))) == matrix_sha256, "Matrix is absent from pinned source inventory")
+    return identity_path, snapshot
+
+
+def preflight(config_path, method_id, snapshot_sha256, matrix_sha256, parent_export=None, parent_report=None,
+              source_receipt=None):
+    from scripts.train_sft_s0_zero3 import code_identity
+    from scripts.world_model_s0_zero3 import cache_location, load_matrix, read_cache, select_arm
+
+    started = time.monotonic()
+    require(method_id in ARMS, "Unsupported native qualification arm")
+    require(os.environ.get("SLURM_JOB_ID", "").isdigit(), "A native pilot requires an actual Slurm job")
+    identity_path, snapshot = checked_source_receipt(config_path, snapshot_sha256, matrix_sha256, source_receipt)
+    config_path = Path(config_path).resolve()
     matrix, baseline = load_matrix(config_path, matrix_sha256)
     arm = select_arm(matrix, method_id)
     settings, topology = matrix["shared_settings"], arm["proposed_topology"]
     stage = matrix.get("stage", "s0")
-    require(stage in {"s0", "s1"}, "Unsupported native qualification stage")
-    require((settings["global_batch_size"], settings["num_train_epochs"]) == (184, 3 if stage == "s0" else 1),
-            "Native recipe must use batch 184 and its stage's epoch count")
-    require((topology["tp"], topology["dp"], topology["pp"], topology["micro_batch_size"],
-             topology["gradient_accumulation_steps"]) == (8, 184, 1, 1, 1), "Native topology must be TP8/DP184/GAS1")
+    require(stage in {"s0", "s1", "s2"}, "Unsupported native qualification stage")
+    batch, dp = settings["global_batch_size"], topology["dp"]
+    require(settings["num_train_epochs"] == (3 if stage == "s0" else 1), "Native recipe must use its stage's epoch count")
+    require((topology["tp"], topology["pp"], topology["micro_batch_size"], topology["gradient_accumulation_steps"])
+            == (8, 1, 1, 1) and dp == batch, "Native topology must be TP8, one row per DP replica, GAS1")
+    require(int(os.environ.get("SLURM_JOB_NUM_NODES", os.environ.get("SLURM_NNODES", "0"))) == dp,
+            f"Native qualification requires exactly {dp} nodes")
+    require(int(os.environ.get("SLURM_NTASKS", "0")) == 8 * dp, f"Native qualification requires {8 * dp} ranks")
+    if stage == "s2":
+        require(settings["max_length"] == baseline["corpus"]["max_length"],
+                "S2 qualification context differs from the declared source corpus")
     cache_path, cache_identity = cache_location(matrix, baseline, arm["model"])
     pinned_cache = snapshot["cache_contracts"][stage][arm["model"]]
     require(pinned_cache["key"] == cache_path.name and pinned_cache["identity"] == cache_identity
-            and Path(pinned_cache["path"]).resolve() == cache_path.resolve(), "Native S0 cache differs from frozen cache contract")
+            and Path(pinned_cache["path"]).resolve() == cache_path.resolve(), "Native cache differs from frozen cache contract")
     data, cache_key = read_cache(matrix, baseline, arm["model"], verify_files=True)
     require(len(data["train"]) == baseline["corpus"]["train_rows"], "Native pilot cache has the wrong training rows")
+    require(len(data["validation"]) == baseline["corpus"]["validation_rows"], "Native pilot cache has the wrong validation rows")
     parent = None
-    if stage == "s1":
+    if stage in {"s1", "s2"}:
         from scripts.world_model_comparison_handoff import validate_parent_export
-        require(parent_export is not None and parent_report is not None, "S1 qualification requires its validated S0 parent")
+        require(parent_export is not None and parent_report is not None, "Curriculum qualification requires its validated previous-stage parent")
         parent = validate_parent_export(Path(parent_export), matrix, arm,
                                        parent_validation_report=Path(parent_report))
     current_code = code_identity()
@@ -90,18 +106,21 @@ def preflight(config_path, method_id, snapshot_sha256, matrix_sha256, parent_exp
     return {"passed": True, "job_id": os.environ["SLURM_JOB_ID"], "method_id": method_id,
             "model": arm["model"], "mode": arm["mode"], "stage": stage, "parent": parent,
             "snapshot": str(ROOT), "snapshot_identity_sha256": snapshot_sha256,
+            "source_receipt": str(identity_path), "source_receipt_sha256": snapshot_sha256,
             "matrix_path": str(config_path), "matrix_sha256": matrix_sha256,
             "code_sha256": current_code, "cache_key": cache_key,
             "cache_path": str(cache_path.resolve()),
             "cache_manifest_sha256": file_sha256(cache_path / "manifest.json"),
             "train_rows": len(data["train"]), "validation_rows": len(data["validation"]),
-            "global_batch_size": 184, "tp_size": 8, "dp_size": 184, "world_size": 1472,
+            "global_batch_size": batch, "tp_size": 8, "dp_size": dp, "world_size": 8 * dp,
             "epochs": settings["num_train_epochs"],
-            "expected_full_updates": math.ceil(len(data["train"]) / 184) * settings["num_train_epochs"],
+            "max_length": settings["max_length"],
+            "updates_per_epoch": math.ceil(len(data["train"]) / batch),
+            "expected_full_updates": math.ceil(len(data["train"]) / batch) * settings["num_train_epochs"],
             "verification_seconds": time.monotonic() - started}
 
 
-def estimate_s0_walltime(summary, update_seconds, *, alarm_every_updates=90):
+def estimate_s0_walltime(summary, update_seconds, *, target_updates=270, batch=184, alarm_every_updates=90):
     """Extrapolate disjoint measured phases; a slow estimate does not fail training."""
     require(len(update_seconds) == 3 and all(math.isfinite(x) and x > 0 for x in update_seconds),
             "Expected three positive finite optimizer-update timings")
@@ -114,11 +133,12 @@ def estimate_s0_walltime(summary, update_seconds, *, alarm_every_updates=90):
             "Native pilot phase counts do not describe one fresh three-update run")
     require(counts["validation"] == 1 and counts["checkpoint"] == 2 and counts["export"] == 1,
             "Pilot must have one stop-validation, its checkpoint plus final duplicate-save, and one export")
-    require(alarm_every_updates == 90, "S0 extrapolation requires the frozen 90-update alarm cadence")
+    require(target_updates % 3 == 0 and alarm_every_updates == target_updates // 3,
+            "S0 extrapolation requires one generation export per epoch")
     components = {
         "initialization": float(seconds["initialization"]),
         "initial_validation": float(seconds["initial_validation"]),
-        "training_270_updates": max(update_seconds) * 270,
+        f"training_{target_updates}_updates": max(update_seconds) * target_updates,
         "three_epoch_validations": seconds["validation"] / counts["validation"] * 3,
         # The final save reuses the checkpoint just written by stop-validation.
         # Excluding that duplicate from the denominator avoids underestimating IO.
@@ -128,8 +148,8 @@ def estimate_s0_walltime(summary, update_seconds, *, alarm_every_updates=90):
     raw_seconds = sum(components.values())
     estimate = raw_seconds * 1.3
     recommended = next((hours for hours in (2, 4, 6, 12) if estimate <= hours * 3600), None)
-    return {"target_stage": "s0", "target_updates": 270, "epochs": 3,
-            "global_batch_size": 184, "alarm_every_updates": 90,
+    return {"target_stage": "s0", "target_updates": target_updates, "epochs": 3,
+            "global_batch_size": batch, "alarm_every_updates": alarm_every_updates,
             "observed_update_seconds": update_seconds, "update_seconds_used": max(update_seconds),
             "measured_phase_seconds": seconds, "measured_phase_counts": counts,
             "estimated_components_seconds": components, "unmargined_seconds": raw_seconds,
@@ -147,18 +167,24 @@ def verify_native(training_dir, preflight_report):
     from scripts.world_model_comparison_tracking import TRAIN_METRICS
 
     training = Path(training_dir).resolve()
+    if preflight_report["stage"] == "s2":
+        require(training.is_relative_to(ROOT / "data/world_model_v4/checkpoints/diagnostic_runs"),
+                "S2 qualification weights belong under diagnostic_runs")
     summary_path = training / "training_summary.json"
     summary = read(summary_path)
-    is_s1 = preflight_report["stage"] == "s1"
-    step = 4 if is_s1 else 3
-    expected = {"step": step, "invocation_updates": 1 if is_s1 else 3, "world_size": 1472, "global_batch_size": 184,
-                "logical_rows_seen": 552, "row_exposures": 552, "physical_row_exposures": 552,
-                "padding_rows_seen": 0, "total_training_steps": 270, "updates_per_epoch": 90,
+    resumed_curriculum = preflight_report["stage"] in {"s1", "s2"}
+    step = 4 if resumed_curriculum else 3
+    batch, dp = preflight_report["global_batch_size"], preflight_report["dp_size"]
+    expected = {"step": step, "invocation_updates": 1 if resumed_curriculum else 3,
+                "world_size": preflight_report["world_size"], "global_batch_size": batch,
+                "logical_rows_seen": 3 * batch, "row_exposures": 3 * batch, "physical_row_exposures": 3 * batch,
+                "padding_rows_seen": 0, "total_training_steps": preflight_report["expected_full_updates"],
+                "updates_per_epoch": preflight_report["updates_per_epoch"],
                 "completed_training": False, "stopped_for_walltime": False,
                 "tiny_model": False, "execution_device": "rocm", "curriculum_promotion_eligible": False,
                 "sealed_test_opened": False, "initialization": None}
-    if is_s1:
-        expected.update(logical_rows_seen=step * 184, row_exposures=step * 184, physical_row_exposures=step * 184,
+    if resumed_curriculum:
+        expected.update(logical_rows_seen=step * batch, row_exposures=step * batch, physical_row_exposures=step * batch,
             total_training_steps=preflight_report["expected_full_updates"],
             updates_per_epoch=preflight_report["expected_full_updates"], initialization=preflight_report["parent"],
             activation_checkpointing="reentrant_with_routing_replay_v2")
@@ -168,11 +194,11 @@ def verify_native(training_dir, preflight_report):
         require(summary.get(key) == preflight_report[key], f"Native run differs from preflight: {key}")
     require(code_identity() == preflight_report["code_sha256"], "Trainer files changed during native training")
     require(summary["run_id"].endswith("-" + preflight_report["job_id"]), "Training run belongs to a different job")
-    require(summary["parallelism"]["tp_size"] == 8 and summary["parallelism"]["dp_size"] == 184,
-            "Actual trainer did not use TP8/DP184")
+    require(summary["parallelism"]["tp_size"] == 8 and summary["parallelism"]["dp_size"] == dp,
+            f"Actual trainer did not use TP8/DP{dp}")
     config = read(training / "deepspeed_config.json")
     require((config["train_batch_size"], config["train_micro_batch_size_per_gpu"],
-             config["gradient_accumulation_steps"], config["zero_optimization"]["stage"]) == (184, 1, 1, 3),
+             config["gradient_accumulation_steps"], config["zero_optimization"]["stage"]) == (batch, 1, 1, 3),
             "Actual DeepSpeed configuration differs from qualified topology")
     identity = read(training / "run_identity.json")
     for key in ("code_sha256", "matrix_sha256", "cache_key", "parallelism", "method_id", "model", "mode"):
@@ -181,17 +207,21 @@ def verify_native(training_dir, preflight_report):
     metrics = [json.loads(line) for line in metrics_path.read_text().splitlines()]
     updates = [row for row in metrics if "train/loss" in row]
     require([row["step"] for row in updates] == list(range(1, step + 1)), "Native pilot repeated or skipped optimizer updates")
-    if is_s1:
+    if resumed_curriculum:
         require(identity["tracking"]["mode"] == "disabled", "Qualification must stay local")
-        require(len(identity.get("diagnostic_longest_batch") or []) == 184, "S1 qualification omitted longest-sequence coverage")
+        require(len(identity.get("diagnostic_longest_batch") or []) == batch, "Curriculum qualification omitted longest-sequence coverage")
         replay = summary.get("routing_replay") or {}
         require(replay.get("forwards", 0) > 0 and replay.get("forwards") == replay.get("replays"),
-                "Resumed S1 did not replay every checkpointed layer")
+                "Resumed curriculum pilot did not replay every checkpointed layer")
         resumed = read(training.parent / "resume_source.json")
         require(resumed["step"] == 3 and resumed["run_id"] == summary["run_id"], "Resume did not start from this pilot's step three")
         restored = summary.get("resume_verification") or {}
         require(restored.get("global_steps") == 3 and restored.get("optimizer_steps") == [3],
                 "Native resume did not restore actual Adam update counters")
+    if summary.get("activation_checkpointing") == "reentrant_with_routing_replay_v2":
+        replay = summary.get("routing_replay") or {}
+        require(replay.get("forwards", 0) > 0 and replay.get("forwards") == replay.get("replays"),
+                "Routing replay did not replay every checkpointed layer")
     observed = {key for row in metrics for key in TRAIN_METRICS if row.get(key) is not None}
     require(observed == set(TRAIN_METRICS), "Native pilot did not measure all eight stratified loss curves")
     for row in metrics:
@@ -214,17 +244,21 @@ def verify_native(training_dir, preflight_report):
     require(export["weight_layout"] == ("peft_adapter" if summary["mode"] == "lora" else "native_model_state_dict"),
             "Native pilot exported an unsupported tensor layout")
     timings = [float(row["train/update_seconds"]) for row in updates]
-    estimate = None if is_s1 else estimate_s0_walltime(summary, timings)
+    estimate = None if resumed_curriculum else estimate_s0_walltime(
+        summary, timings, target_updates=preflight_report["expected_full_updates"], batch=batch,
+        alarm_every_updates=preflight_report["updates_per_epoch"])
     return {"passed": True, "diagnostic_only": True, "promotion_eligible": False, "sealed_test_opened": False,
             "schema_version": "mentor-rl-native-tp184-qualification-v1",
             "created_at_utc": datetime.now(timezone.utc).isoformat(), "job_id": preflight_report["job_id"],
             "method_id": summary["method_id"], "model": summary["model"], "mode": summary["mode"],
             "run_id": summary["run_id"], "snapshot": str(ROOT),
             "snapshot_identity_sha256": preflight_report["snapshot_identity_sha256"],
+            "source_receipt": preflight_report.get("source_receipt", str(ROOT / "snapshot_identity.json")),
+            "source_receipt_sha256": preflight_report["snapshot_identity_sha256"],
             "matrix_sha256": summary["matrix_sha256"], "code_sha256": summary["code_sha256"],
             "cache_key": summary["cache_key"], "cache_manifest_sha256": preflight_report["cache_manifest_sha256"],
-            "tp_size": 8, "dp_size": 184, "world_size": 1472, "global_batch_size": 184,
-            "optimizer_updates": step, "logical_rows_seen": step * 184, "loss_metric_names": sorted(observed),
+            "tp_size": 8, "dp_size": dp, "world_size": preflight_report["world_size"], "global_batch_size": batch,
+            "optimizer_updates": step, "logical_rows_seen": step * batch, "loss_metric_names": sorted(observed),
             "training_dir": str(training), "training_summary_path": str(summary_path),
             "training_summary_sha256": file_sha256(summary_path),
             "metrics_path": str(metrics_path), "metrics_sha256": file_sha256(metrics_path),
@@ -243,6 +277,8 @@ def main():
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--method-id", required=True, choices=sorted(ARMS))
     parser.add_argument("--snapshot-sha256", required=True)
+    parser.add_argument("--source-receipt", type=Path,
+                        help="Pinned source/cache receipt; defaults to snapshot_identity.json for historical launches.")
     parser.add_argument("--matrix-sha256", required=True)
     parser.add_argument("--training-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
@@ -253,13 +289,16 @@ def main():
     args = parser.parse_args()
     if args.preflight_only:
         result = preflight(args.config, args.method_id, args.snapshot_sha256, args.matrix_sha256,
-                           args.parent_export, args.parent_validation_report)
+                           args.parent_export, args.parent_validation_report, args.source_receipt)
     else:
         require(args.preflight_report is not None, "Post-training verification requires its actual preflight report")
         report = read(args.preflight_report)
         require(report["snapshot_identity_sha256"] == args.snapshot_sha256
                 and report["matrix_sha256"] == args.matrix_sha256 and report["method_id"] == args.method_id
                 and report["job_id"] == os.environ.get("SLURM_JOB_ID"), "Preflight report belongs to a different launch")
+        identity_path, _ = checked_source_receipt(args.config, args.snapshot_sha256, args.matrix_sha256, args.source_receipt)
+        require(Path(report.get("source_receipt", ROOT / "snapshot_identity.json")).resolve() == identity_path,
+                "Post-training source receipt differs from the preflight receipt")
         result = verify_native(args.training_dir, report)
         result["preflight_report_path"] = str(args.preflight_report.resolve())
         result["preflight_report_sha256"] = file_sha256(args.preflight_report)

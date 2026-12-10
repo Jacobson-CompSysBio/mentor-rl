@@ -73,7 +73,12 @@ def _arguments(view, fact):
 
 
 def _active_context(view):
-    return {**_graph_context(view), 'membership_policy': MEMBERSHIP_POLICY}
+    policy = MEMBERSHIP_POLICY
+    if getattr(view, 'store', None) is not None:
+        policy = ('The selected PEN layers define the multiplex gene universe. Backbone layers contain '
+                  'only native edges whose endpoints lie in that universe. Layer membership uses the '
+                  'endpoints of that layer in the active graph version.')
+    return {**_graph_context(view), 'membership_policy': policy}
 
 
 def truth_statement(view, fact, claim, truth_scope, truth_layer_ids=None, truth_family=None):

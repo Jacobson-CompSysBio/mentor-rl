@@ -1,0 +1,60 @@
+{
+  "schema_version": "mentor-rl-s2-lattice-production-config-v1",
+  "production_id": "s2_production_v6_8k",
+  "output": "data/world_model_v4/corpora/s2_production_v6_8k",
+  "candidate": {
+    "path": "config/corpora/s2_v6_lattice.json",
+    "bytes": 1152,
+    "sha256": "204c2f149db13202cb0ab80c5954e8f96e4976da205c14f4d0a46284b85a07d5"
+  },
+  "eligible_source_receipt": {
+    "path": "config/corpora/s2_v6_lattice_receipt.json",
+    "bytes": 5093,
+    "sha256": "95f59bf3ad236ae6b57ba72537040d10f5f95a28b3612aaadb7ef6eb4bab2b70"
+  },
+  "previous_assembly": {
+    "path": "config/corpora/s2_v5_assembly.json",
+    "bytes": 265200,
+    "sha256": "ef0aff84df00bd23d0928073137994d25488915e9a43b2891bbe45b47fdf0e69"
+  },
+  "previous_training_recipe": {
+    "path": "config/world_model_s2_120b_training_v5_184n.json",
+    "bytes": 51259,
+    "sha256": "8d03d6413267e8be4b89c7e029af2a9f6ea7970a10f5724ccdbd926aef06c6fc"
+  },
+  "training_mix": {
+    "S2": 0.8,
+    "S1": 0.15,
+    "S0": 0.05
+  },
+  "seed": 900913,
+  "stage_replay": {
+    "S1": {
+      "manifest": {
+        "path": "data/world_model_v4/corpora/s1_v11/manifest.json",
+        "bytes": 17265,
+        "sha256": "8fe33db30e438e9f5f3d7f7793a8040d14b56b0ae9f6de3fbdf428ac92ed8b26"
+      },
+      "release": {
+        "path": "config/corpora/s1_v11_release_receipt.json",
+        "bytes": 2036,
+        "sha256": "9cfe6b0b96f1d6b7b26ba7b6bf15b02e213735ee436b0eec029ce325d805970e"
+      }
+    },
+    "S0": {
+      "manifest": {
+        "path": "data/world_model_v4/corpora/s0/manifest.json",
+        "bytes": 2191932,
+        "sha256": "20cbea3bb7e1f1bf9a54e9686b31a29abea992938a07aac58866b24c9832d638"
+      }
+    }
+  },
+  "promotion": {
+    "source_output": "data/world_model_v4/eval/s2_v6_lattice_source",
+    "output": "data/world_model_v4/eval/s2_production_v6_8k",
+    "seed": 20261204,
+    "contexts_per_stratum": 2,
+    "rows_per_case_per_context": 4,
+    "structured_accuracy_minimum": 0.95
+  }
+}

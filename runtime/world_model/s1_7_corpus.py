@@ -26,13 +26,15 @@ from .contract import (
     system_prompt_sha256,
     tool_definitions,
 )
-from .s1_overlay import apply_s1_overlay, apply_train_form_counts, overlay_pin
+from .s1_overlay import (
+    apply_s1_overlay, apply_train_form_counts, overlay_pin, validation_train_style,
+)
 from .s1_prompt_banks import (
     claim_paraphrases as bank_claim_paraphrases,
     prompt_bank_manifest,
     wrapper_prompts,
 )
-from .source_index import check_source_index
+from .source_index import SOURCE_INDEX_V2_SCHEMA_VERSION, check_source_index
 from .sources import file_sha256
 
 
@@ -501,10 +503,16 @@ class Scenario:
     claim_phrase: str | None = None
     train_reasoning: bool = False
     train_targeted_v9: bool = False
+    # Validation rows can use the training reasoning style (AGENTS.md); questions stay the same.
+    train_style_reasoning: bool = False
 
     @property
     def source_trace(self) -> str:
         return f"S1.7.{self.form}"
+
+    @property
+    def reviewed_reasoning(self) -> bool:
+        return self.split == "train" or self.train_style_reasoning
 
     @property
     def semantic_bucket(self) -> str:
@@ -515,7 +523,7 @@ class Scenario:
         if isinstance(self.fact, ModuleFact):
             return (self.fact.split_unit,)
         units = {
-            item.context_key
+            item.split_unit
             for item in (
                 *((self.fact,) if isinstance(self.fact, LayerFact) else ()),
                 *self.companions,
@@ -986,9 +994,12 @@ def _list_specs(
         ].items()
         if int(value)
     }
+    # A held-out split can pin each family's outcomes when it lacks the three
+    # other-family tags that a no-match list needs; otherwise split evenly.
+    pinned = settings["list_filter"].get(f"{mode}_family_outcome_counts", {})
     cells: dict[tuple[str, str], int] = {}
     for family, count in family_counts.items():
-        match = (count + 1) // 2
+        match = int(pinned[family]["match"]) if family in pinned else (count + 1) // 2
         cells[(family, "match")] = match
         cells[(family, "no_match")] = count - match
     records_by_cell: dict[tuple[str, str], list[tuple[str, str, str]]] = {}
@@ -1174,6 +1185,7 @@ def select_scenarios(
         settings = load_contract()["curriculum"]["families"]["S1.7"]
     if framing_shares is None:
         framing_shares = {"direct": Fraction(1, 2), "step": Fraction(1, 2)}
+    validation_train_style_on = validation_train_style(settings)
     selected: dict[str, list[Scenario]] = {}
     for split in SPLITS:
         counts = counts_by_split[split]
@@ -1302,12 +1314,17 @@ def select_scenarios(
                             claim_paraphrase_index
                         ],
                     )
+                reasoning_split = split == "train" or (
+                    split == "validation" and validation_train_style_on
+                )
+                if reasoning_split and split != "train":
+                    scenario = replace(scenario, train_style_reasoning=True)
                 if (
-                    split == "train" and form in {2, 4, 8}
+                    reasoning_split and form in {2, 4, 8}
                     and settings.get("train_claim_reasoning")
                 ):
                     scenario = replace(scenario, train_reasoning=True)
-                if split == "train" and form in {2, 4, 8} and settings.get("train_targeted_v9"):
+                if reasoning_split and form in {2, 4, 8} and settings.get("train_targeted_v9"):
                     scenario = replace(scenario, train_targeted_v9=True)
                 scenarios.append(scenario)
         if split == "train" and settings.get("train_decorrelate"):
@@ -1493,11 +1510,11 @@ def _thinking(
 ) -> str:
     """Bind reviewed training thoughts while preserving published legacy reasoning."""
 
-    if scenario.split == "train" and scenario.train_targeted_v9:
+    if scenario.reviewed_reasoning and scenario.train_targeted_v9:
         return _targeted_v9_thinking(scenario)
 
     if (
-        scenario.split == "train" and scenario.form in {2, 4, 8}
+        scenario.reviewed_reasoning and scenario.form in {2, 4, 8}
         and final_reasoning and scenario.form in final_reasoning
     ):
         result = _resolved_answer(scenario)["result"]
@@ -2647,7 +2664,9 @@ def _write_json(path: Path, value: Mapping[str, Any]) -> None:
     )
 
 
-def _validate_corpus(path: Path) -> None:
+def _validate_corpus(path: Path, overlay: Mapping[str, str] | None = None) -> None:
+    """Run the semantic validator, against the overlaid contract if any."""
+
     validator = (
         REPOSITORY_ROOT
         / "agents"
@@ -2655,8 +2674,9 @@ def _validate_corpus(path: Path) -> None:
         / "s1_kit"
         / "validate.py"
     )
+    overlay_args = ["--overlay", str(REPOSITORY_ROOT / overlay["path"])] if overlay is not None else []
     result = subprocess.run(
-        [sys.executable, str(validator), str(path)],
+        [sys.executable, str(validator), *overlay_args, str(path)],
         cwd=REPOSITORY_ROOT,
         capture_output=True,
         text=True,
@@ -2760,7 +2780,7 @@ def build_corpus(
         for split, path in paths.items():
             _write_jsonl(path, rows_by_split[split])
             if validate:
-                _validate_corpus(path)
+                _validate_corpus(path, overlay)
         resolved_contract_path = contract_path.resolve()
         s1_6_builder_path = REPOSITORY_ROOT / "runtime/world_model/s1_6_corpus.py"
         manifest = {
@@ -2811,7 +2831,11 @@ def build_corpus(
                     "sha256": file_sha256(source_index_path),
                     "content_sha256": contract["source_index"]["content_sha256"],
                 },
-                "multiplex_flist": dict(payload["sources"]["multiplex_flist"]),
+                **{
+                    name: dict(payload["sources"][name])
+                    for name in ("multiplex_flist", "multiplex_store", "context_lattice")
+                    if name in payload["sources"]
+                },
                 "contract": {
                     "path": (
                         str(resolved_contract_path.relative_to(REPOSITORY_ROOT))
@@ -2828,7 +2852,11 @@ def build_corpus(
                     "path": "runtime/world_model/s1_6_corpus.py",
                     "sha256": file_sha256(s1_6_builder_path),
                 },
-                "native_layer_policy": "use_only_the_353_pinned_flist_tags",
+                "native_layer_policy": (
+                    "use_every_store_layer_tag_split_by_lattice_network"
+                    if payload["schema_version"] == SOURCE_INDEX_V2_SCHEMA_VERSION
+                    else "use_only_the_353_pinned_flist_tags"
+                ),
                 "records": payload["sources"],
             },
             "source_pool_coverage": {
@@ -2876,6 +2904,8 @@ def build_corpus(
             manifest["s1_overlay"] = dict(overlay)
         if prompt_banks is not None:
             manifest["prompt_bank"] = prompt_bank_manifest(prompt_banks)
+        if validation_train_style(settings):
+            manifest["validation_reasoning"] = "train_style"
         if "train_final_reasoning" in settings:
             manifest["train_final_reasoning"] = dict(settings["train_final_reasoning"])
         if settings.get("train_targeted_v9"):

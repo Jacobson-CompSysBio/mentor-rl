@@ -37,8 +37,13 @@ function changelogView(data, shown) {
     const change = v.description ? `<details><summary>${summary}</summary><p>${inline(v.description)}</p></details>` : summary;
     const rates = shown.map((name) => `<td class="num">${!(v.gate && name in v.gate.metrics) ? "—"
       : rate(v.gate.metrics[name]) + (v.gate.rows ? `<br><span class="se">± ${points(stderr(v.gate.metrics[name], v.gate.rows))}</span>` : "")}</td>`).join("");
+    const splitRows = v.splits?.rows && Object.entries(v.splits.rows)
+      .map(([split, rows]) => `${number(rows)} ${esc(split)}`).join(" · ");
+    const corpus = v.gold.length ? `${number(v.gold.length)} gold traces`
+      : splitRows ? `${v.corpus_kind === "candidate" ? "Candidate · " : ""}${splitRows}`
+        : '<span class="muted">not on disk</span>';
     return `<tr><td><b>${esc(v.version)}</b>${v.version === data.current ? ' <span class="small muted">current</span>' : ""}</td>` +
-      `<td>${change}</td><td>${v.gold.length ? `${v.gold.length} gold traces` : '<span class="muted">not on disk</span>'}</td>` +
+      `<td>${change}</td><td>${corpus}</td>` +
       `<td>${gate}</td>${rates}</tr>`;
   }).join("");
   return `<h2>Versions <span class="count">${data.versions.length}</span></h2>` +
@@ -240,7 +245,7 @@ function modelsView(data, state) {
         se: pair ? stderr(pair[0] / pair[1], pair[1]) : null, tip: tipOf(m) };
     }) }];
   const versionRecord = data.versions.find((v) => v.version === version);
-  let html = `<h2>Models trained on ${esc(data.stage)} ${esc(version)}</h2>` +
+  let html = `<h2>Model runs for ${esc(data.stage)} ${esc(version)}</h2>` +
     (listed.length > 1 ? `<p class="controls"><label>Corpus version ${select("version", listed.map((x) => [x, x]), version)}</label></p>` : "") +
     (versionRecord && versionRecord.summary ? `<p class="muted small">${esc(version)}: ${inline(versionRecord.summary)}</p>` : "") +
     barRows({ groups, threshold, series: { value: "structured accuracy" }, label: `Structured accuracy by model on ${data.stage} ${version}` }) +

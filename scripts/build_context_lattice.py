@@ -6,11 +6,10 @@ and Ethan Prates' network ontology registry (network map and ready DAG).
 A context is a set of PEN networks. Its multiplex follows the lattice rule:
 the PEN layers define the gene universe, and the store's non-PEN (backbone)
 layers are induced on that universe (`runtime/world_model/context_lattice.py`
-serves the views). Contexts come from
-
-- every ontology term (UBERON, CL, PCL) above at least one placed network,
-  keeping only its full-brain networks, and
-- every single network (one cell type in one region, or one bulk tissue).
+serves the views). Context IDs follow `brain:<anatomy>:<cell_type>[:<subtype>]:v1`
+(see `build_contexts`): every non-empty combination of an anatomy scope and a
+cell-type scope from the full-brain part of the ontology DAG is a context, and
+widening a field to `all` names one of its parents.
 
 Splits hold out whole networks. The midbrain subtree (config `test_regions`)
 is test-only for the flagship unseen-context evaluations; about 10% more
@@ -23,7 +22,7 @@ in a training multiplex, including the unions that contain it.
 
 Outputs in the config's `output_dir`:
 - `networks.jsonl`: one row per placed network, with its split;
-- `contexts.jsonl`: one row per distinct (split, network set);
+- `contexts.jsonl`: one row per (context ID, split) view;
 - `ontology_terms.jsonl`: the DAG terms above placed networks, with parents;
 - `manifest.json`: pinned inputs, counts, the split summary, the overlap
   report and output hashes.
@@ -267,82 +266,177 @@ def overlap_report(store_dir: Path, store: dict[str, Any], networks: list[dict],
             "note": "Jaccard over undirected PEN edges (and over layer genes) against the most similar training network; the shared backbone is excluded."}
 
 
+def axis_scopes(networks: list[dict], registry: Registry, first_predicates: set[str]) -> tuple[dict[frozenset, str], dict[str, set[str]]]:
+    """Distinct network sets of one axis's ontology terms, each named by its most specific term.
+
+    Returns ({network set: representative term}, {term: its networks}). A set
+    that holds every network is left out: the grammar writes it as `all`.
+    """
+
+    term_networks: dict[str, set[str]] = defaultdict(set)
+    for network in networks:
+        for node in registry.ancestors(network["dag_node"], first_predicates):
+            if registry.is_term(node):
+                term_networks[node].add(network["layer_name"])
+    everyone = frozenset(network["layer_name"] for network in networks)
+
+    def specificity(term: str) -> tuple:
+        return registry.depth(term), -len(registry.nodes[term]["Node_Label"]), term
+
+    representatives: dict[frozenset, str] = {}
+    for term, members in term_networks.items():
+        members = frozenset(members)
+        if members != everyone and (members not in representatives
+                                    or specificity(term) > specificity(representatives[members])):
+            representatives[members] = term
+    return representatives, term_networks
+
+
+def field_slug(label: str) -> str:
+    """Slug of an ontology label, with immediately repeated word runs removed.
+
+    Some PCL labels repeat their class name ("Hippocampal CA1-3 hippocampal
+    CA1-3 neuron"); the repeat carries no meaning in an ID.
+    """
+
+    tokens = slug(label).split("_")
+    changed = True
+    while changed:
+        changed = False
+        for width in (3, 2, 1):
+            for start in range(len(tokens) - 2 * width + 1):
+                if tokens[start:start + width] == tokens[start + width:start + 2 * width]:
+                    del tokens[start + width:start + 2 * width]
+                    changed = True
+                    break
+            if changed:
+                break
+    return "_".join(tokens)
+
+
+def native_subtype(layer_name: str) -> str:
+    """The native cell-type path of a layer tag (or its region path for bulk tissue), as a slug."""
+
+    family, organ, *rest = layer_name.split(":")
+    return slug("_".join(rest if family == "bulkPEN" else rest[1:]))
+
+
 def build_contexts(networks: list[dict], split: dict[str, str], registry: Registry, store: dict[str, Any],
-                   store_dir: Path, store_sha256: str, max_networks: int) -> tuple[list[dict], dict[str, set[str]]]:
-    """Enumerate term and leaf contexts and their per-split views."""
+                   store_dir: Path, store_sha256: str, max_networks: int) -> tuple[list[dict], dict[str, set[str]], dict]:
+    """Name every anatomy x cell-type context with the grammar and build its per-split views.
+
+    Context IDs read `brain:<anatomy>:<cell_type>[:<subtype>]:v1`. Each field
+    is the slug of the most specific ontology term for the networks it
+    selects; `all` widens a field and `bulk` selects bulk-tissue networks.
+    Every non-empty combination is a context, so widening any field of an ID
+    names one of its parents. When several combinations select the same
+    networks, the most specific one is the canonical ID and the rest are
+    aliases. A network that shares its anatomy and cell-type terms with
+    another network gets its own leaf context with a native subtype field.
+    """
 
     by_name = {network["layer_name"]: network for network in networks}
     layer_order = {layer["layer_name"]: layer["layer_index"] for layer in store["layers"]}
     pen_families = set(store["construction"]["pen_families"])
     backbone = [layer["layer_name"] for layer in store["layers"] if layer["family"] not in pen_families]
+    everyone = frozenset(by_name)
 
-    term_networks: dict[str, set[str]] = defaultdict(set)
-    for network in networks:
-        for node in registry.ancestors(network["dag_node"]):
-            if registry.is_term(node):
-                term_networks[node].add(network["layer_name"])
+    anatomy, anatomy_terms = axis_scopes(networks, registry, {"has_anatomy_address"})
+    cells, cell_terms = axis_scopes(networks, registry, {"has_general_cell_address", "has_effective_cell_context"})
+    bulk = frozenset(name for name, network in by_name.items() if network["cell_term"] is None)
 
-    views: dict[tuple[str, frozenset], dict[str, Any]] = {}
+    def field(term: str | None, value: str, members: frozenset) -> dict[str, Any]:
+        return {"slug": value, "term": registry.term_record(term) if term else None, "members": members}
 
-    def add(split_name: str, members: set[str], term: str | None) -> None:
-        if not members:
-            return
-        record = views.setdefault((split_name, frozenset(members)), {"terms": set(), "leaf": False})
-        if term is None:
-            record["leaf"] = True
-        else:
-            record["terms"].add(term)
+    anatomy_fields = [field(None, "all", everyone)] + [
+        field(term, field_slug(registry.nodes[term]["Node_Label"]), members) for members, term in anatomy.items()]
+    cell_fields = [field(None, "all", everyone), field(None, "bulk", bulk)] + [
+        field(term, field_slug(registry.nodes[term]["Node_Label"]), members) for members, term in cells.items()]
+    for axis in (anatomy_fields, cell_fields):
+        if len({f["slug"] for f in axis}) != len(axis):
+            raise ValueError("Two context-field terms share a slug.")
 
-    for term, members in term_networks.items():
-        held = {name for name in members if split[name] != "train"}
-        add("train", members - held, term)
-        if any(split[name] == "validation" for name in members):
-            add("validation", {name for name in members if split[name] != "test"}, term)
-        if any(split[name] == "test" for name in members):
-            add("test", members, term)
-    for network in networks:
-        add(split[network["layer_name"]], {network["layer_name"]}, None)
+    def rank(value: dict[str, Any]) -> int:
+        if value["slug"] == "all":
+            return -1
+        return 0 if value["term"] is None else 1 + registry.depth(value["term"]["id"])
+
+    combinations: dict[frozenset, list[tuple[dict, dict]]] = defaultdict(list)
+    for anatomy_field in anatomy_fields:
+        for cell_field in cell_fields:
+            members = anatomy_field["members"] & cell_field["members"]
+            if members:
+                combinations[members].append((anatomy_field, cell_field))
+
+    def context_id(anatomy_field: dict, cell_field: dict, subtype: str | None = None) -> str:
+        return ":".join(["brain", anatomy_field["slug"], cell_field["slug"], *([subtype] if subtype else []), "v1"])
+
+    contexts: dict[frozenset, dict[str, Any]] = {}
+    for members, pairs in combinations.items():
+        pairs.sort(key=lambda pair: (rank(pair[0]), rank(pair[1]), context_id(*pair)), reverse=True)
+        best_anatomy, best_cell = pairs[0]
+        contexts[members] = {"context_id": context_id(best_anatomy, best_cell), "anatomy": best_anatomy,
+                             "cell_type": best_cell, "subtype": None, "leaf": len(members) == 1,
+                             "aliases": sorted(context_id(*pair) for pair in pairs[1:])}
+
+    def own_field(axis: list[dict], term_networks: dict[str, set[str]], term_id: str | None, default: str) -> dict:
+        if term_id is None:
+            return next(f for f in axis if f["slug"] == default)
+        members = frozenset(term_networks[term_id])
+        return next(f for f in axis if f["members"] == members)
+
+    for name, network in by_name.items():
+        if frozenset({name}) in contexts:
+            continue
+        anatomy_field = own_field(anatomy_fields, anatomy_terms, network["anatomy_term"]["id"], "all")
+        cell_field = own_field(cell_fields, cell_terms, (network["cell_term"] or {}).get("id"), "bulk")
+        contexts[frozenset({name})] = {"context_id": context_id(anatomy_field, cell_field, native_subtype(name)),
+                                       "anatomy": anatomy_field, "cell_type": cell_field,
+                                       "subtype": native_subtype(name), "leaf": True, "aliases": []}
+    if len({c["context_id"] for c in contexts.values()}) != len(contexts):
+        raise ValueError("Context IDs collide.")
 
     genes_by_layer = {}
     for layer in store["layers"]:
         if layer["layer_name"] in by_name:
             genes_by_layer[layer["layer_name"]] = np.diff(store_layer_arrays(store_dir, layer)[0]) > 0
 
-    contexts = []
-    for (split_name, members), record in views.items():
-        pen_layers = sorted(members, key=layer_order.__getitem__)
-        terms = sorted(record["terms"])
-        if len(members) == 1:
-            only = by_name[pen_layers[0]]
-            label = " ".join(filter(None, [only["anatomy_term"]["label"], (only["cell_term"] or {}).get("label")]))
-            family, rest = pen_layers[0].split(":", 1)
-            name = ("bulk_" if family == "bulkPEN" else "") + rest.removeprefix("brain:")
-            representative = None
-        else:
-            representative = max(terms, key=lambda t: (registry.depth(t), -len(registry.nodes[t]["Node_Label"]), t))
-            label = registry.nodes[representative]["Node_Label"]
-            name = label
-        set_hash = stable_hash(sorted(members))
-        contexts.append({
-            "multiplex_id": f"brain_ctx_{slug(name)[:48]}_{set_hash[:6]}",
-            "graph_version": stable_hash({"store_manifest_sha256": store_sha256, "layers": backbone + pen_layers,
-                                          "rule": "pen_universe_induction_v1"}),
-            "split": split_name,
-            "label": label,
-            "leaf": record["leaf"],
-            "network_count": len(members),
-            "within_s2_cap": len(members) <= max_networks,
-            "num_genes": int(np.count_nonzero(np.logical_or.reduce([genes_by_layer[name] for name in pen_layers]))),
-            "pen_layers": pen_layers,
-            "backbone_layers": backbone,
-            "held_out_networks": [name for name in pen_layers if split[name] != "train"],
-            "representative_term": registry.term_record(representative) if representative else None,
-            "terms": [registry.term_record(term) for term in terms],
-        })
-    contexts.sort(key=lambda c: (SPLITS.index(c["split"]), -c["network_count"], c["multiplex_id"]))
-    if len({c["multiplex_id"] for c in contexts}) != len(contexts):
-        raise ValueError("Context multiplex IDs collide.")
-    return contexts, term_networks
+    rows = []
+    for members, context in contexts.items():
+        for split_name in SPLITS:
+            allowed = {"train": {"train"}, "validation": {"train", "validation"}, "test": set(SPLITS)}[split_name]
+            view = [name for name in members if split[name] in allowed]
+            if not view or (split_name != "train" and not any(split[name] == split_name for name in view)):
+                continue
+            pen_layers = sorted(view, key=layer_order.__getitem__)
+            rows.append({
+                "multiplex_id": context["context_id"],
+                "split": split_name,
+                "graph_version": stable_hash({"store_manifest_sha256": store_sha256, "layers": backbone + pen_layers,
+                                              "rule": "pen_universe_induction_v1"}),
+                "anatomy": {"slug": context["anatomy"]["slug"], "term": context["anatomy"]["term"]},
+                "cell_type": {"slug": context["cell_type"]["slug"], "term": context["cell_type"]["term"]},
+                "subtype": context["subtype"],
+                "leaf": context["leaf"],
+                "aliases": context["aliases"],
+                "network_count": len(pen_layers),
+                "within_s2_cap": len(pen_layers) <= max_networks,
+                "num_genes": int(np.count_nonzero(np.logical_or.reduce([genes_by_layer[name] for name in pen_layers]))),
+                "pen_layers": pen_layers,
+                "backbone_layers": backbone,
+                "held_out_networks": [name for name in pen_layers if split[name] != "train"],
+            })
+    rows.sort(key=lambda r: (SPLITS.index(r["split"]), -r["network_count"], r["multiplex_id"]))
+
+    term_networks = defaultdict(set)
+    for mapping in (anatomy_terms, cell_terms):
+        for term, members in mapping.items():
+            term_networks[term] |= members
+    vocabulary = {
+        "anatomy": [{"slug": f["slug"], "term": f["term"], "networks": len(f["members"])} for f in anatomy_fields],
+        "cell_type": [{"slug": f["slug"], "term": f["term"], "networks": len(f["members"])} for f in cell_fields],
+    }
+    return rows, term_networks, vocabulary
 
 
 def write_jsonl(path: Path, rows: list[dict]) -> str:
@@ -368,8 +462,8 @@ def build_lattice(config_path: Path, out_dir: Path | None = None) -> dict[str, A
     for network in networks:
         network["split"] = split[network["layer_name"]]
     overlap = overlap_report(store_dir, store, networks, split)
-    contexts, term_networks = build_contexts(networks, split, registry, store, store_dir,
-                                             config["store_manifest"]["sha256"], config["s2_max_networks"])
+    contexts, term_networks, vocabulary = build_contexts(networks, split, registry, store, store_dir,
+                                                         config["store_manifest"]["sha256"], config["s2_max_networks"])
 
     terms = []
     for term in sorted(term_networks):
@@ -392,9 +486,14 @@ def build_lattice(config_path: Path, out_dir: Path | None = None) -> dict[str, A
         "store_dir": str(store_dir.relative_to(REPO_ROOT)) if store_dir.is_relative_to(REPO_ROOT) else str(store_dir),
         "construction": {
             "context": "a set of PEN networks; its PEN layers define the gene universe and every backbone layer is induced on it",
-            "sources": "every ontology term above a placed network (keeping its full-brain networks) and every single network",
+            "context_id_grammar": "brain:<anatomy>:<cell_type>[:<subtype>]:v1",
+            "fields": ("anatomy and cell_type are slugs of the most specific UBERON or CL/PCL term for the networks "
+                       "they select; 'all' widens a field; 'bulk' selects bulk-tissue networks; subtype is the native "
+                       "cell-type path, used only when networks share both terms"),
+            "sources": "every non-empty anatomy x cell-type combination, plus a leaf for each network that needs a subtype",
             "views": "train = training networks only; validation = training and validation networks; test = all networks",
         },
+        "vocabulary": vocabulary,
         "networks": {
             "placed": len(networks),
             "excluded_not_ready": excluded,
@@ -404,10 +503,11 @@ def build_lattice(config_path: Path, out_dir: Path | None = None) -> dict[str, A
             "test_regions": [registry.term_record(term) for term in config["split"]["test_regions"]],
         },
         "contexts": {
-            split_name: {"total": count(contexts, split=split_name),
-                         "within_s2_cap": count(contexts, split=split_name, within_s2_cap=True),
-                         "leaf": count(contexts, split=split_name, leaf=True)}
-            for split_name in SPLITS
+            "distinct": len({row["multiplex_id"] for row in contexts}),
+            **{split_name: {"views": count(contexts, split=split_name),
+                            "within_s2_cap": count(contexts, split=split_name, within_s2_cap=True),
+                            "leaf": count(contexts, split=split_name, leaf=True)}
+               for split_name in SPLITS},
         },
         "ontology_terms": len(terms),
         "overlap": overlap,

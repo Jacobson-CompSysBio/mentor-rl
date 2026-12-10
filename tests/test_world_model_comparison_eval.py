@@ -227,3 +227,35 @@ def test_s2_score_wrapper_binds_export_and_blocks_diagnostic_promotion(tmp_path,
     prediction["network_used_false"] = False
     _, offline = comparison.score_panel(panel, {row_id: prediction}, export_dir=tmp_path)
     assert not offline["gate"]["passed"]
+
+
+def sample_panel():
+    """Synthetic family x status strata, including one rare branch."""
+    questions, answers = {}, {}
+    for family, status, count in (("symbol", "resolved", 600), ("symbol", "not_found", 30),
+                                  ("ensembl", "resolved", 360), ("ambiguous", "ambiguous", 9), ("ambiguous", "rare", 1)):
+        for index in range(count):
+            key = f"{family}-{status}-{index:04d}"
+            questions[key] = {"record_id": key, "metadata": {"question_family": family}}
+            answers[key] = {"record_id": key, "expected_status": status}
+    return questions, answers
+
+
+def test_stratified_test_sample_is_proportional_reproducible_and_covers_every_stratum():
+    questions, answers = sample_panel()
+    chosen, chosen_answers, identity = comparison.stratified_sample(questions, answers, rows=100, seed=7)
+    assert len(chosen) == 100 and set(chosen) == set(chosen_answers)
+    counts = {(row["family"], row["expected_status"]): row["sample"] for row in identity["strata"]}
+    assert counts == {("ambiguous", "ambiguous"): 1, ("ambiguous", "rare"): 1, ("ensembl", "resolved"): 36,
+                      ("symbol", "not_found"): 3, ("symbol", "resolved"): 59}
+    assert list(chosen) == [key for key in questions if key in chosen]  # panel order is kept
+    again = comparison.stratified_sample(questions, answers, rows=100, seed=7)
+    assert again[2] == identity and list(again[0]) == list(chosen)
+    assert comparison.stratified_sample(questions, answers, rows=100, seed=8)[2]["selected_ids_sha256"] != identity["selected_ids_sha256"]
+    with pytest.raises(ValueError, match="one row per stratum"):
+        comparison.stratified_sample(questions, answers, rows=4, seed=7)
+
+
+def test_validation_panels_cannot_be_sampled():
+    with pytest.raises(ValueError, match="Only sealed test panels"):
+        comparison.load_panel({"stage": "s0"}, "s0", "validation", sample={"rows": 10, "seed": 0})

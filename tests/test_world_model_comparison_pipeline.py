@@ -2,6 +2,7 @@
 import json
 import copy
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -41,6 +42,10 @@ class PipelineTests(unittest.TestCase):
         loader_patch = patch.object(pipeline, "load_matrix", side_effect=legacy_matrix)
         loader_patch.start()
         self.addCleanup(loader_patch.stop)
+        # No scheduler access in unit tests: by default no watcher is live.
+        live_patch = patch.object(pipeline, "live_jobs", return_value=[])
+        live_patch.start()
+        self.addCleanup(live_patch.stop)
 
     def test_scheduler_pins_explicit_dependency_and_resources(self):
         pipeline.write_json(self.root / "plan.json", self.plan)
@@ -53,6 +58,18 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("--ntasks=128", command)
         self.assertIn("--time=2:00:00", command)
         self.assertEqual(run.call_args.kwargs["env"]["COMPARISON_PLAN_SHA256"], pipeline.file_sha256(self.root / "plan.json"))
+
+    def test_array_evaluation_records_its_receipt_and_queues_the_merge(self):
+        # A range of replica indices once crashed the receipt write after the
+        # array was queued, so the merge job was never submitted.
+        directory = self._selection()
+        pipeline.write_json(self.root / "plan.json", self.plan)
+        with patch.object(pipeline.subprocess, "run", side_effect=[
+                SimpleNamespace(stdout="700\n"), SimpleNamespace(stdout="701\n")]) as run:
+            jobs = pipeline.schedule_evaluation(self.root / "plan.json", self.plan, self.arm, "s0")
+        self.assertEqual(jobs, {"generation_job_id": "700", "merge_job_id": "701"})
+        self.assertIn("--array=0,1", run.call_args_list[0].args[0])
+        self.assertEqual(json.loads((self.root / "submissions/700.json").read_text())["array"], [0, 1])
 
     def test_ready_cache_does_not_depend_on_expired_scheduler_id(self):
         pipeline.write_json(self.root / "plan.json", self.plan)
@@ -185,6 +202,230 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(submit.call_count, 2)
         self.assertEqual(submit.call_args_list[0].kwargs["indices"], [1])
         self.assertEqual(submit.call_args_list[1].kwargs["dependency"], "456")
+
+    def single_allocation(self):
+        self.plan['evaluation']['gpt_oss_120b'].update(submission_mode='single_allocation',
+            replicas=512, walltime_hours=12, run_seconds=39600)
+        self.plan['exclude_nodes'] = ['frontier00916', 'frontier05310', 'frontier04979']
+        pipeline.write_json(self.root / 'plan.json', self.plan)
+        directory = pipeline.run_directory(self.plan, self.arm, 's0')
+        export = self.root / 'native-export'
+        pipeline.write_json(export / 'comparison_export.json', {'stage': 's0',
+            'method_id': self.arm, 'run_id': 'completed-native-run', 'tiny_model': False,
+            'completed_training': True})
+        pipeline.write_json(directory / 'selection.json', {'export_dir': str(export), 'completed_training': True})
+        return directory, export
+
+    def test_single_allocation_uses_one_pinned_gpu_job_then_cpu_merge(self):
+        directory, export = self.single_allocation()
+        with patch.object(pipeline.subprocess, 'run', return_value=SimpleNamespace(stdout='710;frontier\n')) as run, \
+                patch.object(pipeline, 'submit', return_value='711') as submit:
+            result = pipeline.schedule_evaluation(self.root / 'plan.json', self.plan, self.arm, 's0')
+        self.assertEqual(result, {'generation_job_id': '710', 'merge_job_id': '711'})
+        self.assertEqual(run.call_count, 1)
+        command, environment = run.call_args.args[0], run.call_args.kwargs['env']
+        for item in ['--nodes=512', '--ntasks=4096', '--time=12:00:00',
+                     '--exclude=frontier00916,frontier05310,frontier04979']:
+            self.assertIn(item, command)
+        self.assertTrue(command[-1].endswith('world_model_comparison_validation_eval.slurm'))
+        self.assertFalse(any(item.startswith('--array=') for item in command))
+        self.assertEqual(environment['COMPARISON_PLAN_SHA256'], pipeline.file_sha256(self.root / 'plan.json'))
+        self.assertEqual(environment['MATRIX_SHA256'], pipeline.file_sha256(Path(environment['RUN_CONFIG'])))
+        self.assertEqual(environment['EXPORT_DIR'], str(export))
+        self.assertEqual(environment['TRAINING_DIR'], '')
+        self.assertEqual(environment['REPLICAS'], '512')
+        self.assertEqual(environment['REPLICA_LIST'], '')
+        self.assertEqual(environment['RUN_SECONDS'], '39600')
+        self.assertEqual(environment['PUBLISH_FINAL_EVAL'], '0')
+        self.assertEqual(submit.call_args.args[-1], 'merge')
+        self.assertEqual(submit.call_args.kwargs['dependency'], '710')
+
+    def test_plan_test_sample_reaches_sealed_test_allocation_and_merge_only(self):
+        directory, _ = self.single_allocation()
+        self.plan['evaluation']['gpt_oss_120b']['test_samples'] = {'s0': {'rows': 4096, 'seed': 20261201}}
+        pipeline.write_json(self.root / 'plan.json', self.plan)
+        pipeline.write_json(directory / 'validation-s0/report.json', {})
+        for split, expected in (('validation', ''), ('test', '4096')):
+            with patch.object(pipeline.subprocess, 'run', return_value=SimpleNamespace(stdout='720\n')) as run, \
+                    patch.object(pipeline, 'submit', return_value='721'):
+                pipeline.schedule_evaluation(self.root / 'plan.json', self.plan, self.arm, 's0', split=split)
+            self.assertEqual(run.call_args.kwargs['env']['SAMPLE_ROWS'], expected)
+        with patch.dict(os.environ, {'COMPARISON_SPLIT': 'test'}), \
+                patch.object(pipeline.subprocess, 'run') as run:
+            pipeline.write_json(directory / 'test-s0/merge_status.json', {'complete': True, 'gate_passed': True})
+            pipeline.execute(self.root / 'plan.json', self.plan, self.arm, 's0', 'merge')
+        arguments = [str(value) for value in run.call_args_list[0].args[0]]
+        self.assertEqual(arguments[arguments.index('--sample-rows') + 1:arguments.index('--sample-seed') + 2],
+                         ['4096', '--sample-seed', '20261201'])
+
+    def test_partial_single_allocation_preserves_layout_and_frontier_size_caps(self):
+        self.single_allocation()
+        for count, hours, seconds in [(1, 2, 5400), (127, 2, 5400), (128, 6, 19800),
+                                      (183, 6, 19800), (184, 12, 39600)]:
+            with self.subTest(count=count), patch.object(pipeline.subprocess, 'run',
+                    return_value=SimpleNamespace(stdout='712\n')) as run:
+                pipeline.submit_evaluation_allocation(self.root / 'plan.json', self.plan, self.arm, 's0',
+                    split='test', evaluated_stage='s0', indices=list(range(count)))
+                command, environment = run.call_args.args[0], run.call_args.kwargs['env']
+                self.assertIn(f'--nodes={count}', command)
+                self.assertIn(f'--time={hours}:00:00', command)
+                self.assertEqual(environment['RUN_SECONDS'], str(seconds))
+                self.assertEqual(environment['REPLICAS'], '512')
+                self.assertEqual(environment['REPLICA_LIST'], ','.join(map(str, range(count))))
+                self.assertTrue(environment['VALIDATION_REPORT'].endswith('/validation-s0/report.json'))
+
+    def test_single_allocation_never_queues_incomplete_or_unknown_selected_weights(self):
+        directory, export = self.single_allocation()
+        identity = json.loads((export / 'comparison_export.json').read_text())
+        for change in [{'completed_training': False}, {'method_id': 'another-method'}, {'tiny_model': True}]:
+            with self.subTest(change=change):
+                pipeline.write_json(export / 'comparison_export.json', dict(identity, **change))
+                with patch.object(pipeline.subprocess, 'run') as run:
+                    with self.assertRaisesRegex(ValueError, 'completed selected export'):
+                        pipeline.schedule_evaluation(self.root / 'plan.json', self.plan, self.arm, 's0')
+                run.assert_not_called()
+
+    def test_partial_single_allocation_merge_dispatches_only_missing_layout_indices(self):
+        directory, _ = self.single_allocation()
+        pipeline.write_json(directory / 'validation-s0/merge_status.json', {'complete': False, 'incomplete_replicas': [37, 116]})
+        with patch.object(pipeline.subprocess, 'run'), patch.object(pipeline, 'submit') as submit, \
+                patch.object(pipeline, 'schedule_evaluation') as evaluate:
+            pipeline.execute(self.root / 'plan.json', self.plan, self.arm, 's0', 'merge')
+        evaluate.assert_called_once_with(self.root / 'plan.json', self.plan, self.arm, 's0',
+            split='validation', evaluated_stage='s0', indices=[37, 116])
+        submit.assert_not_called()
+
+    def test_completed_s2_validation_dispatches_all_three_sealed_panels(self):
+        self.single_allocation()
+        directory = pipeline.run_directory(self.plan, self.arm, 's2')
+        pipeline.write_json(directory / 'selection.json', {'export_dir': str(self.root / 'export')})
+        pipeline.write_json(directory / 'validation-s2/merge_status.json', {'complete': True, 'gate_passed': True})
+        with patch.dict(os.environ, {'COMPARISON_EVALUATED_STAGE': 's2'}), \
+                patch.object(pipeline.subprocess, 'run'), patch.object(pipeline, 'publish_final_eval') as publish, \
+                patch('scripts.world_model_comparison_handoff.create_parent_validation_receipt') as qualify, \
+                patch.object(pipeline, 'schedule_evaluation') as evaluate, patch.object(pipeline, 'submit') as submit:
+            pipeline.execute(self.root / 'plan.json', self.plan, self.arm, 's2', 'merge')
+        qualify.assert_called_once()
+        publish.assert_called_once()
+        self.assertEqual([call.kwargs['evaluated_stage'] for call in evaluate.call_args_list], ['s0', 's1', 's2'])
+        self.assertTrue(all(call.kwargs['split'] == 'test' for call in evaluate.call_args_list))
+        submit.assert_not_called()
+
+    def test_successful_walltime_continuation_does_not_dispatch_evaluation(self):
+        directory, _ = self.single_allocation()
+        pipeline.write_json(directory / 'training/training_summary.json', {'completed_training': False,
+            'final_checkpoint': 'checkpoint-step-000003', 'invocation_updates': 3})
+        with patch.object(pipeline, 'srun_python'), patch.object(pipeline, 'submit') as submit, \
+                patch.object(pipeline, 'schedule_evaluation') as evaluate:
+            pipeline.execute(self.root / 'plan.json', self.plan, self.arm, 's0', 'train')
+        self.assertEqual(submit.call_args.args[-1], 'train')
+        evaluate.assert_not_called()
+
+    def test_native_evaluation_dispatcher_is_one_cpu_and_depends_on_bridge(self):
+        self.single_allocation()
+        with patch.object(pipeline.subprocess, 'run', return_value=SimpleNamespace(stdout='713\n')) as run:
+            pipeline.submit(self.root / 'plan.json', self.plan, self.arm, 's0', 'start_evaluation', dependency='700')
+        command = run.call_args.args[0]
+        for item in ['--nodes=1', '--ntasks=1', '--gpus-per-node=0', '--cpus-per-task=1', '--dependency=afterok:700']:
+            self.assertIn(item, command)
+        with patch.object(pipeline, 'schedule_evaluation') as evaluate:
+            pipeline.execute(self.root / 'plan.json', self.plan, self.arm, 's0', 'start_evaluation')
+        evaluate.assert_called_once()
+
+    def native_export_case(self):
+        self.arm = 'oss120b-s0-lora-r32'
+        self.plan['arms'] = [self.arm]
+        native_path, evaluation_path = self.root / 'native-training.json', self.root / 'native-evaluation.json'
+        pipeline.write_json(native_path, {'method': {'output_root': str(self.root / 'native-training'),
+                                                   'method_id': 'native-lora-method'}})
+        pipeline.write_json(evaluation_path, {'fixture': 'evaluation-config'})
+        self.plan['native_lora_training_config'] = {'path': str(native_path), 'sha256': pipeline.file_sha256(native_path)}
+        matrix, _ = pipeline.load_matrix(pipeline.ROOT / 'config/world_model_s2_model_comparison.json')
+        matrix = copy.deepcopy(matrix)
+        matrix['generation_evaluation_config'] = {'path': str(evaluation_path), 'sha256': pipeline.file_sha256(evaluation_path)}
+        exported = {'stage': 's2', 'method_id': 'oss120b-s2-lora-r32', 'completed_training': True,
+                    'tiny_model': False, 'run_id': 'native-lora-method-slurm-700'}
+        pipeline.write_json(self.root / 'plan.json', self.plan)
+        return matrix, native_path, evaluation_path, exported
+
+    def test_native_export_submit_is_cpu_only_and_preserves_training_dependency(self):
+        matrix, _, _, _ = self.native_export_case()
+        with patch.dict(os.environ, {'S2_NATIVE_TRAIN_JOB_ID': '700'}), \
+                patch.object(pipeline, 'load_matrix', return_value=(matrix, {})), \
+                patch.object(pipeline.subprocess, 'run', return_value=SimpleNamespace(stdout='714\n')) as run:
+            pipeline.submit(self.root / 'plan.json', self.plan, self.arm, 's2', 'native_lora_export', dependency='700')
+        for item in ['--nodes=1', '--ntasks=1', '--gpus-per-node=0', '--cpus-per-task=1', '--dependency=afterok:700']:
+            self.assertIn(item, run.call_args.args[0])
+        self.assertEqual(run.call_args.kwargs['env']['S2_NATIVE_TRAIN_JOB_ID'], '700')
+        self.assertEqual(run.call_args.kwargs['env']['COMPARISON_ACTION'], 'native_lora_export')
+
+    def test_native_bridge_selection_can_immediately_start_evaluation(self):
+        matrix, native_path, evaluation_path, exported = self.native_export_case()
+        directory = pipeline.run_directory(self.plan, self.arm, 's2')
+        def bridge(command, **kwargs):
+            self.assertTrue(command[1].endswith('export_world_model_s2_lora_comparison.py'))
+            self.assertEqual(command[command.index('--training-dir') + 1], str(self.root / 'native-training/slurm-700'))
+            self.assertEqual(command[command.index('--training-config') + 1], str(native_path))
+            self.assertEqual(command[command.index('--evaluation-config') + 1], str(evaluation_path))
+            pipeline.write_json(directory / 'native_lora_export/comparison_export.json', exported)
+        def read_export(destination):
+            return exported, pipeline.file_sha256(destination / 'comparison_export.json')
+        with patch.dict(os.environ, {'S2_NATIVE_TRAIN_JOB_ID': '700'}), \
+                patch.object(pipeline, 'load_matrix', return_value=(matrix, {})), \
+                patch.object(pipeline.subprocess, 'run', side_effect=bridge), \
+                patch('scripts.world_model_comparison_handoff._read_export', side_effect=read_export):
+            pipeline.execute(self.root / 'plan.json', self.plan, self.arm, 's2', 'native_lora_export')
+        selection = json.loads((directory / 'selection.json').read_text())
+        self.assertTrue(selection['completed_training'])
+        self.assertEqual(selection['source_training_job_id'], '700')
+        self.assertEqual(selection['export_receipt_sha256'], pipeline.file_sha256(directory / 'native_lora_export/comparison_export.json'))
+        with patch.object(pipeline, 'load_matrix', return_value=(matrix, {})), \
+                patch.object(pipeline, 'schedule_evaluation') as evaluate:
+            pipeline.execute(self.root / 'plan.json', self.plan, self.arm, 's2', 'start_evaluation')
+        evaluate.assert_called_once()
+        pipeline.write_json(directory / 'native_lora_export/comparison_export.json', dict(exported, extra='changed after selection'))
+        with self.assertRaisesRegex(ValueError, 'receipt changed'):
+            pipeline.completed_selected_export(self.plan, self.arm, 's2')
+
+    def test_native_export_rejects_missing_job_id_or_stale_config_before_bridge(self):
+        matrix, _, _, _ = self.native_export_case()
+        for job_id in ['', 'not-a-job', '0']:
+            with self.subTest(job_id=job_id), patch.dict(os.environ, {'S2_NATIVE_TRAIN_JOB_ID': job_id}), \
+                    patch.object(pipeline, 'load_matrix', return_value=(matrix, {})), \
+                    patch.object(pipeline.subprocess, 'run') as run:
+                with self.assertRaisesRegex(ValueError, 'completed training job ID'):
+                    pipeline.execute(self.root / 'plan.json', self.plan, self.arm, 's2', 'native_lora_export')
+                run.assert_not_called()
+        for kind in ['native_lora_training_config', 'generation_evaluation_config']:
+            changed_plan, changed_matrix = copy.deepcopy(self.plan), copy.deepcopy(matrix)
+            (changed_plan if kind == 'native_lora_training_config' else changed_matrix)[kind]['sha256'] = '0' * 64
+            with self.subTest(config=kind), patch.dict(os.environ, {'S2_NATIVE_TRAIN_JOB_ID': '700'}), \
+                    patch.object(pipeline, 'load_matrix', return_value=(changed_matrix, {})), \
+                    patch.object(pipeline.subprocess, 'run') as run:
+                with self.assertRaisesRegex(ValueError, 'configuration changed'):
+                    pipeline.execute(self.root / 'plan.json', changed_plan, self.arm, 's2', 'native_lora_export')
+                run.assert_not_called()
+
+    def test_failed_native_bridge_never_publishes_selection(self):
+        matrix, _, _, _ = self.native_export_case()
+        with patch.dict(os.environ, {'S2_NATIVE_TRAIN_JOB_ID': '700'}), \
+                patch.object(pipeline, 'load_matrix', return_value=(matrix, {})), \
+                patch.object(pipeline.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'bridge')):
+            with self.assertRaises(subprocess.CalledProcessError):
+                pipeline.execute(self.root / 'plan.json', self.plan, self.arm, 's2', 'native_lora_export')
+        self.assertFalse((pipeline.run_directory(self.plan, self.arm, 's2') / 'selection.json').exists())
+
+    def test_standalone_evaluation_source_plan_fails_before_checkpoint_access(self):
+        launcher = pipeline.ROOT / 'world_model_comparison_validation_eval.slurm'
+        preflight = launcher.read_text().split("<<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
+        plan = dict(self.plan, snapshot=str(pipeline.ROOT), source_sha256={'scripts/world_model_comparison_pipeline.py': 'wrong'})
+        plan_path = self.root / 'plan.json';pipeline.write_json(plan_path, plan)
+        environment = dict(os.environ, COMPARISON_PLAN=str(plan_path), COMPARISON_PLAN_SHA256=pipeline.file_sha256(plan_path))
+        result = subprocess.run([sys.executable, '-', '', '/missing-export', 's0', self.arm, 'validation', ''],
+            input=preflight, cwd=pipeline.ROOT, env=environment, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Frozen source changed', result.stderr)
+        self.assertNotIn('missing-export', result.stderr)
 
     def test_training_continuation_resumes_same_checkpoint(self):
         directory = pipeline.run_directory(self.plan, self.arm, "s0")
@@ -379,6 +620,7 @@ class PipelineTests(unittest.TestCase):
                 "run_id": f"{self.arm}-train-999", "completed_training": True})
         with patch.object(pipeline, "load_matrix", return_value=(matrix, baseline)), \
                 patch.object(pipeline, "srun_python", side_effect=finish), \
+                patch.object(pipeline, "live_jobs", side_effect=[[], ["4242"]]), \
                 patch.object(pipeline, "submit") as submit, \
                 patch.object(pipeline, "advance_completed_training") as advance:
             pipeline.execute(self.root / "plan.json", self.plan, self.arm, "s0", "train")
@@ -402,6 +644,10 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(json.loads((directory / "external_training_status.json").read_text())["state"], "failed")
 
     def checkpointed_training(self, directory, *, step, updates):
+        # Rewinding a fixture also removes later checkpoints, which a resume would prefer.
+        for later in (directory / "training").glob("checkpoint-step-*"):
+            if int(later.name.rsplit("-", 1)[1]) > step:
+                shutil.rmtree(later)
         tag = f"checkpoint-step-{step:06d}"
         state = {"run_id": f"{self.arm}-train-999", "method_id": self.arm,
             "stage": "s0", "matrix_sha256": "fixture", "step": step,
@@ -429,6 +675,7 @@ class PipelineTests(unittest.TestCase):
         status = json.loads((directory / "external_training_status.json").read_text())
         self.assertEqual((status["state"], status["continuation_job_id"]), ("checkpointed", "1000"))
         with patch.dict(os.environ, {"SLURM_JOB_ID": "1000"}), \
+                patch.object(pipeline, "live_jobs", return_value=["4242"]), \
                 patch.object(pipeline, "srun_python", side_effect=lambda *args:
                     self.checkpointed_training(directory, step=108, updates=54)) as srun, \
                 patch.object(pipeline, "submit", return_value="1001") as submit:
@@ -467,15 +714,65 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual((status["state"], status["run_id"], status["continuation_job_id"]),
                                  ("checkpointed", f"{self.arm}-train-999", "1001"))
                 self.checkpointed_training(directory, step=94, updates=94)
-        # A queued continuation keeps its chain without asking the scheduler.
-        with patch.dict(os.environ, {"SLURM_JOB_ID": "1002"}), \
-                patch.object(pipeline, "live_jobs") as lookup, \
-                patch.object(pipeline, "srun_python", side_effect=lambda *args:
-                    self.checkpointed_training(directory, step=188, updates=94)), \
-                patch.object(pipeline, "submit", return_value="1003") as submit:
-            pipeline.execute(self.root / "plan.json", self.plan, self.arm, "s0", "train")
-        lookup.assert_not_called()
-        self.assertEqual([call.args[-1] for call in submit.call_args_list], ["train"])
+        # A queued continuation keeps a live chain, and replaces one that died mid-run.
+        for live, expected in ((["4242"], ["train"]), ([], ["alarm_watch", "train"])):
+            self.checkpointed_training(directory, step=94, updates=94)
+            with patch.dict(os.environ, {"SLURM_JOB_ID": "1002"}), \
+                    patch.object(pipeline, "live_jobs", return_value=live) as lookup, \
+                    patch.object(pipeline, "srun_python", side_effect=lambda *args:
+                        self.checkpointed_training(directory, step=188, updates=94)), \
+                    patch.object(pipeline, "submit", return_value="1003") as submit:
+                pipeline.execute(self.root / "plan.json", self.plan, self.arm, "s0", "train")
+            lookup.assert_called_once_with(f"cmp_{self.arm}_alarm_watch")
+            self.assertEqual([call.args[-1] for call in submit.call_args_list], expected)
+
+    def test_crashed_allocation_retries_from_newest_checkpoint_without_failed_node(self):
+        self.enable_alarms()
+        self.plan["generation_alarms"]["allocation"] = "separate"
+        self.plan["max_failure_retries"] = 1
+        directory = pipeline.run_directory(self.plan, self.arm, "s0")
+        self.checkpointed_training(directory, step=94, updates=94)
+        # The crashed allocation saved a recovery state after the last summary.
+        recovery = dict(json.loads((directory / "training/checkpoint-step-000094/comparison_state.json").read_text()),
+                        step=120, next_update=120)
+        pipeline.write_json(directory / "training/checkpoint-step-000120/comparison_state.json", recovery)
+        (directory / "training/checkpoint-step-000120/CHECKPOINT_COMPLETE").write_text("complete\n")
+        crash = subprocess.CalledProcessError(1, ["srun"])
+        for job, expected in (("1000", ["alarm_watch", "train"]), ("1001", ["alarm_watch"])):
+            with patch.dict(os.environ, {"SLURM_JOB_ID": job}), \
+                    patch.object(pipeline, "failed_nodes", return_value=["frontier04765"]), \
+                    patch.object(pipeline, "srun_python", side_effect=crash) as srun, \
+                    patch.object(pipeline, "submit", return_value="2000") as submit:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    pipeline.execute(self.root / "plan.json", self.plan, self.arm, "s0", "train")
+            # The retry limit allows one requeue; the second crash stops the run.
+            self.assertEqual([call.args[-1] for call in submit.call_args_list], expected)
+            args = srun.call_args.args[1]
+            self.assertEqual(args[args.index("--resume-from-checkpoint") + 1],
+                             directory / "training/checkpoint-step-000120")
+            status = json.loads((directory / "external_training_status.json").read_text())
+            self.assertEqual((status["state"], status["run_id"]), ("failed", f"{self.arm}-train-999"))
+        self.assertEqual(pipeline.node_exclusions(self.plan, pipeline.run_exclusions(self.plan, self.arm, "s0")),
+                         ["--exclude=frontier04765"])
+
+    def test_crash_before_first_checkpoint_restarts_the_run(self):
+        self.enable_alarms()
+        self.plan["generation_alarms"]["allocation"] = "separate"
+        directory = pipeline.run_directory(self.plan, self.arm, "s0")
+        pipeline.write_json(directory / "training/run_identity.json", {"run_id": f"{self.arm}-train-999"})
+        pipeline.write_json(directory / "generation_alarm/run.json", {"run_id": f"{self.arm}-train-999"})
+        with patch.dict(os.environ, {"SLURM_JOB_ID": "1000"}), \
+                patch.object(pipeline, "srun_python", side_effect=RuntimeError("stop")) as srun, \
+                patch.object(pipeline, "submit"):
+            with self.assertRaisesRegex(RuntimeError, "stop"):
+                pipeline.execute(self.root / "plan.json", self.plan, self.arm, "s0", "train")
+        self.assertNotIn("--resume-from-checkpoint", srun.call_args.args[1])
+        abandoned = directory / "abandoned-before-checkpoint-1000"
+        self.assertTrue((abandoned / "training/run_identity.json").is_file())
+        self.assertTrue((abandoned / "generation_alarm/run.json").is_file())
+        self.assertFalse((directory / "training").exists())
+        status = json.loads((directory / "external_training_status.json").read_text())
+        self.assertEqual(status["run_id"], f"{self.arm}-train-1000")
 
     def test_separate_continuation_rejects_incomplete_or_unbounded_restart(self):
         self.enable_alarms()

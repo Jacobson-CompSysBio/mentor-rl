@@ -1,0 +1,92 @@
+{
+  "schema_version": "mentor-rl-s0-model-comparison-v2",
+  "status": "diagnostic_tp8_dp1024_native_qualification_only",
+  "baseline_config": "config/world_model_s0_120b_training_v4_r32_uniform.json",
+  "initialization": "original_model_weights_no_curriculum_parent",
+  "shared_settings": {
+    "global_batch_size": 1024,
+    "num_train_epochs": 3,
+    "max_length": 4096,
+    "seed": 900913,
+    "loss_contract": "multiplex_sft_v3",
+    "lr_scheduler_type": "cosine",
+    "warmup_ratio": 0.03,
+    "weight_decay": 0,
+    "max_grad_norm": 1,
+    "precision": "bf16",
+    "reasoning_effort": "low",
+    "truncation_allowed": false,
+    "packing": false,
+    "checkpoint_selection": "validation_only",
+    "sealed_test": "after_validation_gate_passes",
+    "warmup_rounding": "ceil",
+    "checkpoint_policy": "best_validation_and_final",
+    "activation_checkpointing": "reentrant_with_routing_check_v1",
+    "optimizer": "AdamW",
+    "adam_betas": [
+      0.9,
+      0.999
+    ],
+    "adam_epsilon": 1e-08,
+    "inkling_full_expert_backward": "bounded_tensor_gradients_v1",
+    "activation_checkpointing_overrides": {
+      "inkling": "reentrant_with_routing_replay_v2"
+    }
+  },
+  "models": {
+    "inkling": {
+      "path": "../models/Inkling-BF16",
+      "model_type": "inkling_mm_model",
+      "reasoning_field": "reasoning_content",
+      "config_sha256": "58720f145bcecef9a7ab2b419ab346e7c634af8d2f3e7362e900d00f789ea46c",
+      "index_sha256": "6bdebc2a928b1be96e1666b40704a4222ee0c764c2611247bb8ad4d485ea9a97"
+    }
+  },
+  "arms": [
+    {
+      "method_id": "inkling-s0-full",
+      "model": "inkling",
+      "mode": "full",
+      "implementation": "zero3",
+      "learning_rate": 2.36e-05,
+      "lora": null,
+      "proposed_topology": {
+        "tp": 8,
+        "pp": 1,
+        "dp": 1024,
+        "micro_batch_size": 1,
+        "gradient_accumulation_steps": 1,
+        "zero_stage": 3
+      }
+    }
+  ],
+  "baseline_config_sha256": "5cc8c228e4c3d5b47d9117f0a5fdbee84c3e6b6b55182f9956a7a23f70df3cf2",
+  "trainer": "scripts/train_sft_s0_zero3.py",
+  "zero3": {
+    "offload_optimizer": true,
+    "reduce_bucket_size": 8000000,
+    "prefetch_bucket_size": 0,
+    "param_persistence_threshold": 0,
+    "max_live_parameters": 50000000,
+    "sub_group_size": 50000000,
+    "overlap_comm": false
+  },
+  "tested_stack": {
+    "torch": "2.8.0",
+    "transformers": "5.14.0",
+    "deepspeed": "0.18.0",
+    "peft": "0.19.1"
+  },
+  "cache_root": "data/world_model_v4/cache/s0_model_comparison_zero3",
+  "output_root": "data/world_model_v4/checkpoints/diagnostic_runs/s0_model_comparison_inkling_1024",
+  "hyperparameter_rationale": {
+    "purpose": "Qualify Inkling at TP8 x DP1024 (startup, throughput, parallel export, checkpoint) from the original weights before S1 uses this layout. Never a production or promotion recipe.",
+    "global_batch_size": "Inkling only: TP8 x DP1024 with one row per replica, global batch 1024.",
+    "learning_rate": "Scale each arm's learning rate by sqrt(1024/184) = 2.36 from the TP8/DP184 recipe (full 1e-5 -> 2.36e-5, LoRA 1e-4 -> 2.36e-4), because batch 1024 takes 5.6x fewer updates.",
+    "activation_checkpointing": "Replay each routed layer's forward top-k during recomputation, as GPT-OSS does. The TP8/DP1024 pilot 6047890 tripped the route-equality check on one of 8,192 ranks in its first update."
+  },
+  "previous_training_recipe": {
+    "path": "config/world_model_s0_model_comparison.json",
+    "sha256": "f1aa42d3a7ce417e4f30cf12c9c6b87f0823d0958a9ecc8b17333b9c4a0cf306"
+  }
+}

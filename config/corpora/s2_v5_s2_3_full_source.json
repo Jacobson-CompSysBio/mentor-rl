@@ -1,0 +1,93 @@
+{
+  "schema_version": "mentor-rl-s2-family-candidate-config-v1",
+  "candidate_id": "s2_v5_s2_3_full_source",
+  "family": "S2.3",
+  "case_specs": {
+    "path": "runtime/world_model/s2_case_specs_v2.json",
+    "sha256": "78178a61298bf401495a2ac83c44fcd7abe7ff32b23620f4169e0a7426c94f3c"
+  },
+  "source_foundation": {
+    "path": "data/world_model_v4/source_foundations/s2_v5_full_brain/manifest.json",
+    "sha256": "77d687237b6c56347ce7d7cbc6a77bf187471422bd2348cb9b6baf95abefc3b2",
+    "bytes": 4152
+  },
+  "foundation_build_id": "0c37e30cc2688ec2efdbe18f747bae1c5c11732652c1af05e06f3cf0a76310d2",
+  "native_sources": {
+    "path": "runtime/world_model/s2_v1_sources.json",
+    "sha256": "a9f27a7ae5200a4c9490fdd2ce95ad22a486a6b1fe2bcee70f4d9b74cf59ec04",
+    "bytes": 3076
+  },
+  "stored_multiplex_id": "full_brain_stored_csr",
+  "ensembl_release": "116",
+  "registry_id": "ensembl_homo_sapiens_116_v3",
+  "split_policy": {
+    "buckets": {
+      "test": 1,
+      "train": 8,
+      "validation": 1
+    },
+    "seed": 20261028
+  },
+  "sampling": {
+    "seed": 20261129,
+    "degree_upper_bounds": [
+      0,
+      1,
+      2,
+      4,
+      8,
+      16,
+      32,
+      64,
+      256,
+      1024
+    ],
+    "anchors_per_degree_stratum": 16,
+    "native_anchors_per_degree_stratum": 64,
+    "partners_per_anchor": 8,
+    "maximum_complete_native_entries": 48,
+    "frame_allocation": "anchor_layer_stratified",
+    "rows_per_case": {
+      "train": 512,
+      "validation": 64
+    },
+    "set_proposals_per_layer": 64
+  },
+  "output": "data/world_model_v4/diagnostics/s2_v5_s2_3_full_source_deduplicated",
+  "case_metadata": {
+    "path": "data/world_model_v4/diagnostics/s2_case_quota_audit_v4/report.json",
+    "sha256": "bd778e27173a6dfb5189f410ad48845ddf95d1622f79f391bc98f696da21a601",
+    "bytes": 691959
+  },
+  "frozen_evaluator_files": {
+    "scripts/evaluate_world_model_s2.py": "8f0b0d90d74e2d16d50f938bd8a0314003cdca884cdac9d0c33e912943940b54",
+    "scripts/run_world_model_s2_exact_generation.py": "4031596939945bc5c723dd6a1e5b4ba6550342830dc371ee6293755391f9a5ff",
+    "scripts/world_model_s1_eval_common.py": "6a02008704b5aaa9616e9d244fff52203332fe0ad8f4bae03dc11701f855a9c8",
+    "scripts/run_world_model_s1_exact_generation.py": "20f266a68b0748266847462d5797fb7be8431a00f90a15953b957b83530d2c29",
+    "scripts/validate_world_model_s2_eval_contract_v4.py": "0b5ad851d3d6aa107a552bf71a2611b84bf18a4703b1de5b417a52a6dd598821",
+    "scripts/build_world_model_s2_eval_bundle.py": "06f589d6cabcd187309577a082977a928892fdd109a4f3a306b152f3d45ef100",
+    "scripts/build_world_model_s2_generation_bundle.py": "0b9862b433f58461fdbbd558ac78ad4f5a58c805e85695a56e948a5719c1b45c",
+    "scripts/run_world_model_s2_validation_alarm.py": "7dce46adfa51cfad88f0cc834aeaad9275e75c77c69136040fa7e5f1293f561a",
+    "runtime/world_model/s2_alarm_inference_v3.py": "05fb3804301dc3ecf6c9faf25cfaae91e3cd9184373efb4aafdb9a03e1859b99",
+    "runtime/world_model/s2_validation_alarm_v3.py": "5b9ddb5cde04f3e77ba0012af289d6cd9711fe333494ecd66e0524c5d6408b81",
+    "world_model_s2_eval.slurm": "e4bbe47db9fea069f153d37fe4a836257150e43f71f581da96b7bda639a04548",
+    "world_model_s2_validation_alarm.slurm": "3eb7b1aff8c94b2f6a4144c424d1fc3449aac8f314dd51d4e7207be19385f18d"
+  },
+  "legacy_validation": {
+    "path": "data/world_model_v4/diagnostics/s2_v4_validation_s2_3_reasoning/rows.jsonl",
+    "sha256": "e17c19e2195c8b80b1b1a1328df67958510d8d7b7831e1d1eccf0742b18feabe",
+    "bytes": 20014696
+  },
+  "replay_train": {
+    "path": "data/world_model_v4/diagnostics/s2_v4_s2_3_reasoning/rows.jsonl",
+    "sha256": "cec92627998dfad956307f75d6ef0fb51444f7a6cdc36684bb262fadbee0ec92",
+    "bytes": 157953176
+  },
+  "protected_source_changes": {
+    "path": "data/world_model_v4/diagnostics/s2_v4_sources_s2_3/changes.jsonl",
+    "sha256": "cb7d9a486227b69f433301c8bb57ef903733f4f289c4d2b0409561b8595d978b",
+    "bytes": 9225
+  },
+  "task_split_unit": "canonical query genes preassigned across layers, directions and representations by the historical gene hash; empty input tasks partition by layer identity",
+  "source_adapter": "runtime.world_model.source_family_corpus"
+}

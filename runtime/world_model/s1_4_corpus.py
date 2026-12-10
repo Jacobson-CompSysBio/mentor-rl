@@ -29,7 +29,7 @@ from .s0_corpus import (
     assign_evaluation_components,
     build_identity_components,
 )
-from .s1_overlay import apply_s1_overlay, overlay_pin
+from .s1_overlay import apply_s1_overlay, overlay_pin, validation_train_style
 from .s1_prompt_banks import prompt_bank_manifest, wrapper_prompts
 from .source_index import check_source_index
 from .sources import file_sha256, read_ensembl_gtf_identifiers
@@ -168,6 +168,12 @@ class Scenario:
     paired_success_id: str | None = None
     case_perturbed: bool = False
     training_variant: int | None = None
+    # Validation rows can use the training reasoning style (AGENTS.md); not part of scenario_id.
+    train_style_reasoning: bool = False
+
+    @property
+    def reviewed_reasoning(self) -> bool:
+        return self.split == "train" or self.train_style_reasoning
 
     @property
     def effective_form(self) -> int:
@@ -1235,6 +1241,10 @@ def select_scenarios(
         selected["train"] = _decorrelate_training(
             selected["train"], seed=seed, prompts=training_prompts,
         )
+    if validation_train_style(settings):
+        selected["validation"] = [
+            replace(item, train_style_reasoning=True) for item in selected["validation"]
+        ]
     return selected
 
 
@@ -2182,26 +2192,26 @@ def build_row(
             mentions,
             call_result,
             name_candidate=(
-                train_candidate_reasoning and scenario.split == "train"
+                train_candidate_reasoning and scenario.reviewed_reasoning
             ),
         )
-        if scenario.split == "train" and scenario.form == 1 and match_reasoning:
+        if scenario.reviewed_reasoning and scenario.form == 1 and match_reasoning:
             final_thinking = match_reasoning[scenario.framing].format(
                 symbol=call_result.output["gene_symbol"],
                 gene_id=call_result.output["gene_id"],
             )
-        if scenario.split == "train" and scenario.form == 2 and mismatch_reasoning:
+        if scenario.reviewed_reasoning and scenario.form == 2 and mismatch_reasoning:
             final_thinking = mismatch_reasoning[scenario.framing].format(
                 symbol=call_result.output["gene_symbol"],
                 gene_id=call_result.output["gene_id"],
                 target_id=scenario.target.gene_id,
             )
-        if scenario.split == "train" and scenario.form == 5 and unresolved_symbol_reasoning:
+        if scenario.reviewed_reasoning and scenario.form == 5 and unresolved_symbol_reasoning:
             final_thinking = unresolved_symbol_reasoning[scenario.framing].format(
                 input=call_result.output["gene_symbol"],
                 target_id=scenario.target.gene_id,
             )
-        if scenario.split == "train" and scenario.form == 6:
+        if scenario.reviewed_reasoning and scenario.form == 6:
             reasoning = (
                 ambiguous_candidate_reasoning if scenario.ambiguous_target_is_candidate
                 else ambiguous_noncandidate_reasoning
@@ -2212,7 +2222,7 @@ def build_row(
                     count=len(call_result.output["candidate_gene_ids"]),
                     target_id=scenario.target.gene_id,
                 )
-        if scenario.split == "train" and scenario.form == 8 and mygene_match_reasoning:
+        if scenario.reviewed_reasoning and scenario.form == 8 and mygene_match_reasoning:
             final_thinking = mygene_match_reasoning[scenario.framing].format(
                 query=source["input"], gene_id=call_result.output["gene_id"],
                 symbol=call_result.output["gene_symbol"],
@@ -2348,14 +2358,14 @@ def filter_row_thinking(
     """Reject a thought that violates an S1 runtime rule."""
 
     messages = row["messages"]
-    if scenario.split == "train" and scenario.form == 1 and match_reasoning:
+    if scenario.reviewed_reasoning and scenario.form == 1 and match_reasoning:
         output = next(m["content"] for m in reversed(messages) if m["role"] == "tool")
         expected = match_reasoning[scenario.framing].format(
             symbol=output["gene_symbol"], gene_id=output["gene_id"],
         )
         if messages[-1].get("thinking") != expected:
             raise CorpusBuildError(f"row {row['row_id']} has unbound match reasoning")
-    if scenario.split == "train" and scenario.form == 2 and mismatch_reasoning:
+    if scenario.reviewed_reasoning and scenario.form == 2 and mismatch_reasoning:
         output = next(m["content"] for m in reversed(messages) if m["role"] == "tool")
         expected = mismatch_reasoning[scenario.framing].format(
             symbol=output["gene_symbol"], gene_id=output["gene_id"],
@@ -2363,14 +2373,14 @@ def filter_row_thinking(
         )
         if messages[-1].get("thinking") != expected:
             raise CorpusBuildError(f"row {row['row_id']} has unbound mismatch reasoning")
-    if scenario.split == "train" and scenario.form == 5 and unresolved_symbol_reasoning:
+    if scenario.reviewed_reasoning and scenario.form == 5 and unresolved_symbol_reasoning:
         output = next(m["content"] for m in reversed(messages) if m["role"] == "tool")
         expected = unresolved_symbol_reasoning[scenario.framing].format(
             input=output["gene_symbol"], target_id=scenario.target.gene_id,
         )
         if messages[-1].get("thinking") != expected:
             raise CorpusBuildError(f"row {row['row_id']} has unbound unresolved-symbol reasoning")
-    if scenario.split == "train" and scenario.form == 6:
+    if scenario.reviewed_reasoning and scenario.form == 6:
         reasoning = (
             ambiguous_candidate_reasoning if scenario.ambiguous_target_is_candidate
             else ambiguous_noncandidate_reasoning
@@ -2383,7 +2393,7 @@ def filter_row_thinking(
             )
             if messages[-1].get("thinking") != expected:
                 raise CorpusBuildError(f"row {row['row_id']} has unbound ambiguous-comparison reasoning")
-    if scenario.split == "train" and scenario.form == 8 and mygene_match_reasoning:
+    if scenario.reviewed_reasoning and scenario.form == 8 and mygene_match_reasoning:
         if not isinstance(scenario.fact, ExternalFact):
             raise CorpusBuildError("form 8 lacks an external fact")
         output = next(m["content"] for m in reversed(messages) if m["role"] == "tool")
@@ -3777,6 +3787,8 @@ def build_corpus(
             manifest["contract"]["s1_overlay"] = dict(overlay)
         if prompt_banks is not None:
             manifest["prompt_bank"] = prompt_bank_manifest(prompt_banks)
+        if validation_train_style(settings):
+            manifest["validation_reasoning"] = "train_style"
         if settings.get("train_match_reasoning"):
             manifest["train_match_reasoning"] = dict(settings["train_match_reasoning"])
         if settings.get("train_mismatch_reasoning"):

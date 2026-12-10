@@ -1,0 +1,26 @@
+{
+  "schema_version": "mentor-rl-s2-lattice-candidate-config-v1",
+  "candidate_id": "s2_v6_lattice",
+  "base_config": {
+    "path": "config/corpora/s2_v5_lattice.json",
+    "sha256": "80cf55d6863cc54d406b0eb4476618ae172f03246cf2bac5e856ff8fccac84b8"
+  },
+  "excluded_cases": {
+    "S2.3.19": "Requires a directed self-loop.",
+    "S2.4.10": "Requires two distinct directed layers.",
+    "S2.7.24": "Requires a directed self-loop.",
+    "S2.8.15": "Requires a directed self-loop.",
+    "S2.8.22": "Requires two distinct directed layers.",
+    "S2.8.28": "Withholds the active layer inventory.",
+    "S2.9.9": "Requires a directed self-loop.",
+    "S2.9.27": "Requires a directed self-loop.",
+    "S2.9.28": "Withholds the active layer inventory.",
+    "S2.10.12": "Requires a directed self-loop.",
+    "S2.10.29": "Withholds the active layer inventory.",
+    "S2.11.15": "Requires a directed self-loop.",
+    "S2.11.23": "Withholds the active layer inventory.",
+    "S2.12.26": "Withholds the active layer inventory.",
+    "S2.13.35": "Withholds the active layer inventory."
+  },
+  "output": "data/world_model_v4/diagnostics/s2_v6_lattice_candidates"
+}

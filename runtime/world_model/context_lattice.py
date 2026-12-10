@@ -226,12 +226,17 @@ def build_context_view(store: MultiplexStore, multiplex_id: str, graph_version: 
 
 
 class ContextLattice:
-    """The context catalog and its views over the pinned store."""
+    """The context catalog and its views over the pinned store.
+
+    A context ID names the same context in every split; each split has its own
+    view (training networks only, or with that split's held-out networks), so
+    views are keyed by (context ID, split).
+    """
 
     def __init__(self, lattice_dir: str | Path = DEFAULT_LATTICE_DIR) -> None:
         self.directory = Path(lattice_dir)
         self.manifest = json.loads((self.directory / "manifest.json").read_text(encoding="utf-8"))
-        self.contexts = {row["multiplex_id"]: row for row in self._read("contexts.jsonl")}
+        self.contexts = {(row["multiplex_id"], row["split"]): row for row in self._read("contexts.jsonl")}
         self.networks = {row["layer_name"]: row for row in self._read("networks.jsonl")}
         self.store = MultiplexStore(REPO_ROOT / self.manifest["store_dir"])
         pinned = self.manifest["config"]["content"]["store_manifest"]["sha256"]
@@ -247,6 +252,6 @@ class ContextLattice:
                 if row["split"] == split and (within_s2_cap is None or row["within_s2_cap"] == within_s2_cap)]
 
     @lru_cache(maxsize=32)
-    def view(self, multiplex_id: str) -> ContextView:
-        row = self.contexts[multiplex_id]
+    def view(self, multiplex_id: str, split: str) -> ContextView:
+        row = self.contexts[(multiplex_id, split)]
         return build_context_view(self.store, row["multiplex_id"], row["graph_version"], row["pen_layers"])

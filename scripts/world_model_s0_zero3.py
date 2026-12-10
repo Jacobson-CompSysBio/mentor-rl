@@ -59,6 +59,11 @@ def load_matrix(path: Path, expected_sha256: str | None = None):
     baseline = ROOT / matrix["baseline_config"]
     if file_sha256(baseline) != matrix["baseline_config_sha256"]:
         raise ValueError("The pinned S0 source config changed")
+    for key in ("previous_training_recipe", "qualified_parent_recipe"):
+        if key in matrix:
+            pin = matrix[key]
+            if file_sha256(ROOT / pin["path"]) != pin["sha256"]:
+                raise ValueError(f"The pinned comparison {key} changed")
     from scripts.world_model_comparison_data import resolve_baseline
     return matrix, resolve_baseline(matrix, json.loads(baseline.read_text()))
 
@@ -123,12 +128,14 @@ def cache_identity(matrix: dict, baseline: dict, model_name: str) -> dict:
             validation_manifest_sha256=baseline["corpus"].get("validation_manifest_sha256"),
         )
         if matrix["stage"] == "s2":
+            from scripts.world_model_comparison_data import declared_s2_corpus
+            helper = "s2_training_v4.py" if declared_s2_corpus(baseline) else "s2_training_v3.py"
             identity["s2_renderer_sha256"] = {
                 name: file_sha256(ROOT / name) for name in (
                     "runtime/world_model/s2_production_adapter.py",
                     "runtime/world_model/s2_production_replay.py",
                     "runtime/world_model/s2_3_tokens.py",
-                    "runtime/world_model/s2_training_v3.py",
+                    "runtime/world_model/" + helper,
                 )
             }
     return identity
@@ -420,34 +427,46 @@ def enable_activation_checkpointing(model, *, policy="reentrant_with_routing_che
 
     Nonreentrant selective checkpointing retains references to full parameters
     which ZeRO-3 subsequently partitions. Reentrant checkpointing records the
-    backward graph after regathering. GPT-OSS can replay top-k operation outputs
-    below autograd; Inkling replays the forward's top-k indices while
-    recomputing scores, and the router check verifies those choices. No policy
-    silently differentiates a different routed graph.
+    backward graph after regathering. GPT-OSS and Inkling can replay top-k
+    operation outputs below autograd; the legacy policy rejects changed
+    choices. Neither policy silently differentiates a different routed graph.
     """
     import torch
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": True})
     if hasattr(model, "peft_config"):
         model.enable_input_require_grads()
-    if model.config.model_type == "inkling_mm_model":
-        from scripts.inkling_training_memory import install_inkling_activation_offload
-        model._inkling_memory_policy = install_inkling_activation_offload(model)
-        from scripts.moe_reentrant_checkpointing import install_router_replay
-        install_router_replay(model)
+
+    def install_inkling_offload():
+        # Inkling's offload wraps each layer's final checkpoint function, so it
+        # is installed after a replay function replaces the default one.
+        if model.config.model_type == "inkling_mm_model":
+            from scripts.inkling_training_memory import install_inkling_activation_offload
+            model._inkling_memory_policy = install_inkling_activation_offload(model)
 
     if policy == "reentrant_with_routing_replay_v2":
         from functools import partial
         from scripts.s2_moe_checkpointing import reentrant_routing_checkpoint
-        if model.config.model_type != "gpt_oss":
-            raise ValueError("Reentrant top-k replay is qualified only for GPT-OSS")
+        if model.config.model_type not in {"gpt_oss", "inkling_mm_model"}:
+            raise ValueError("Reentrant top-k replay is qualified only for GPT-OSS and Inkling")
         model._routing_replay_statistics = {}
         model._set_gradient_checkpointing(enable=True, gradient_checkpointing_func=partial(
             reentrant_routing_checkpoint, tp_group=tp_group,
-            statistics=model._routing_replay_statistics,
+            statistics=model._routing_replay_statistics, use_reentrant=True,
         ))
+        # Only layers with a router must replay a top-k (Inkling has dense layers).
+        routers = {"GptOssTopKRouter", "InklingTopkRouter"}
+        for module in model.modules():
+            if getattr(module, "gradient_checkpointing", False) and callable(
+                    getattr(module, "_gradient_checkpointing_func", None)):
+                module._gradient_checkpointing_func = partial(
+                    reentrant_routing_checkpoint, tp_group=tp_group,
+                    statistics=model._routing_replay_statistics, use_reentrant=True,
+                    expect_routing=any(type(child).__name__ in routers for child in module.modules()))
+        install_inkling_offload()
         return []
     if policy != "reentrant_with_routing_check_v1":
         raise ValueError(f"Unsupported activation checkpointing policy: {policy}")
+    install_inkling_offload()
 
     def check_routing(module, inputs, outputs):
         if not module.training:
@@ -707,12 +726,33 @@ def evaluation_indices(rows: int, rank: int, world: int):
         yield (index if index < rows else 0), int(index < rows)
 
 
+def _write_safetensors(tensors: dict, path: Path) -> str:
+    """Write one safetensors shard and return its SHA-256, hashed from memory."""
+    from safetensors.torch import save
+    data = save(tensors, metadata={"format": "pt"})
+    with open(path, "wb") as handle:
+        handle.write(data)
+    return hashlib.sha256(data).hexdigest()
+
+
 def export_weights(model, tokenizer, destination: Path, rank: int, identity: dict,
                    shard_bytes=5_000_000_000, *, completed_run_summary: Path | None = None,
                    parallel=None):
-    """Write a standard HF full model or PEFT adapter without a full state dict."""
+    """Write a standard HF full model or PEFT adapter without a full state dict.
+
+    A full model is written by many data-parallel replicas at once. Every rank
+    plans the same shards from native shapes, so file names and the index need
+    no communication, and shard j belongs to replica j mod DP. The shards are
+    exported in rounds of one shard per replica: every rank joins the ZeRO
+    gathers for the round, but only a shard's owner keeps a host copy of its
+    slice. Owners then rebuild native tensors within their own TP group, write
+    and hash their shards concurrently, so no global collective waits on file
+    I/O. One round covers the whole model when DP is at least the shard count;
+    a small DP still holds at most one shard per replica. Rank zero collects
+    the shard hashes and writes the small files. An adapter is small and is
+    still written by rank zero.
+    """
     import torch
-    from safetensors.torch import save_file
     native_config = model.config
     if parallel is not None:
         from scripts.world_model_comparison_parallel import gather_parameter, native_parameter_shape
@@ -722,8 +762,9 @@ def export_weights(model, tokenizer, destination: Path, rank: int, identity: dic
             native_config = getattr(model, "_comparison_original_config", None)
             if native_config is None:
                 raise ValueError("A TP export requires its unchanged native model config")
-    export_leader = rank == 0 if parallel is None else parallel.dp_rank == 0
     distributed = torch.distributed.is_initialized()
+    world = torch.distributed.get_world_size() if distributed else 1
+    replica, replicas = (rank, world) if parallel is None else (parallel.dp_rank, parallel.dp_size)
     staging = destination.with_name(destination.name + ".incomplete")
     if rank == 0:
         if destination.exists() or staging.exists():
@@ -736,42 +777,70 @@ def export_weights(model, tokenizer, destination: Path, rank: int, identity: dic
         name: value for name, value in model.state_dict(keep_vars=True).items()
         if not adapter or "lora_" in name
     }
-    shard, weight_map, adapter_state = {}, {}, {}
-    size, total, part = 0, 0, 0
 
-    def flush():
-        nonlocal shard, size, part
-        if not shard:
-            return
-        part += 1
-        filename = f"model-{part:05d}.safetensors"
-        save_file(shard, staging / filename, metadata={"format": "pt"})
-        weight_map.update({name: filename for name in shard})
-        shard, size = {}, 0
-
-    for name, value in selected.items():
+    def host_copy(name, value, keep):
+        """Join this tensor's ZeRO gather; return a host copy only if keep is true."""
         local_tensor = None
-        with gathered(value, parallel=parallel):
-            if export_leader:
+        # Read-only export: modifier_rank=None skips DeepSpeed's broadcast and
+        # write-back of the unchanged parameter on exit.
+        with gathered(value, parallel=parallel, modifier_rank=None):
+            if keep:
                 local_tensor = value.detach().cpu().contiguous().clone()
-        if parallel is not None and parallel.dp_rank == 0:
-            # Only DP0 reconstructs the native tensor across its CPU TP group.
-            # Other replicas can release their gathered GPU storage immediately.
-            tensor = gather_parameter(model, name, local_tensor, parallel)
-        else:
-            tensor = local_tensor
-        if rank != 0:
-            continue
-        if parallel is not None and (tensor is None or tuple(tensor.shape) != tuple(
+        return local_tensor
+
+    def rebuild(name, local_tensor):
+        """Return the native tensor on the replica's first TP rank, else None."""
+        if parallel is None:
+            return local_tensor
+        tensor = gather_parameter(model, name, local_tensor, parallel)
+        if parallel.tp_rank == 0 and (tensor is None or tuple(tensor.shape) != tuple(
                 native_parameter_shape(model, name, parallel))):
             raise ValueError(f"Export reconstruction changed the native shape of {name}")
-        if adapter:
-            adapter_state[name] = tensor
-        else:
-            needed = tensor.numel() * tensor.element_size()
-            if size + needed > shard_bytes:
-                flush()
-            shard[name], size, total = tensor, size + needed, total + needed
+        return tensor
+
+    if adapter:
+        adapter_state = {}
+        for name, value in selected.items():
+            local_tensor = host_copy(name, value, replica == 0)
+            tensor = rebuild(name, local_tensor) if replica == 0 else None
+            if rank == 0:
+                adapter_state[name] = tensor
+    else:
+        shards, current, size, total = [], [], 0, 0
+        for name, value in selected.items():
+            shape = (native_parameter_shape(model, name, parallel) if parallel is not None
+                     else getattr(value, "ds_shape", value.shape))
+            needed = math.prod(shape) * value.element_size()
+            if current and size + needed > shard_bytes:
+                shards.append(current)
+                current, size = [], 0
+            current.append(name)
+            size, total = size + needed, total + needed
+        if current:
+            shards.append(current)
+        filenames = [f"model-{index + 1:05d}.safetensors" for index in range(len(shards))]
+        weight_map = {name: filenames[index] for index, names in enumerate(shards) for name in names}
+        shard_hashes = {}
+        for start in range(0, len(shards), replicas):
+            owned = start + replica
+            local = {}
+            for index in range(start, min(start + replicas, len(shards))):
+                for name in shards[index]:
+                    local_tensor = host_copy(name, selected[name], index == owned)
+                    if index == owned:
+                        local[name] = local_tensor
+            if owned < len(shards):
+                tensors = {name: rebuild(name, local.pop(name)) for name in shards[owned]}
+                if parallel is None or parallel.tp_rank == 0:
+                    shard_hashes[filenames[owned]] = _write_safetensors(tensors, staging / filenames[owned])
+                del tensors
+        if distributed:
+            collected = [None] * world if rank == 0 else None
+            torch.distributed.gather_object(shard_hashes, collected, dst=0)
+            if rank == 0:
+                shard_hashes = {name: digest for part in collected for name, digest in part.items()}
+        if rank == 0 and set(shard_hashes) != set(filenames):
+            raise ValueError("Parallel export did not write every planned shard")
     if rank == 0:
         if adapter:
             model.save_pretrained(
@@ -779,7 +848,6 @@ def export_weights(model, tokenizer, destination: Path, rank: int, identity: dic
                 save_embedding_layers=False,
             )
         else:
-            flush()
             write_json(staging / "model.safetensors.index.json", {
                 "metadata": {"total_size": total}, "weight_map": weight_map,
             })
@@ -800,8 +868,10 @@ def export_weights(model, tokenizer, destination: Path, rank: int, identity: dic
             export_identity.update(training_run_completed=True,
                 training_run_summary_file=summary_name,
                 training_run_summary_sha256=hashlib.sha256(summary_bytes).hexdigest())
+        # Shard owners hashed their shards while writing them; hash the rest here.
+        written = {} if adapter else shard_hashes
         export_identity["files"] = {
-            str(path.relative_to(staging)): file_sha256(path)
+            str(path.relative_to(staging)): written.get(str(path.relative_to(staging))) or file_sha256(path)
             for path in sorted(staging.rglob("*")) if path.is_file()
         }
         write_json(staging / "comparison_export.json", export_identity)
