@@ -318,8 +318,9 @@ function modelsView(data, state) {
 
 function catalogView(data) {
   // Every question family and type, with its description, rows, and gold outcomes in one version.
-  const v = data.versions.find((x) => x.version === data.current && x.gold.length) ||
-    data.versions.slice().reverse().find((x) => x.gold.length);
+  const hasCatalog = (v) => v.gold.length || Object.keys(v.splits?.types || {}).length;
+  const v = data.versions.find((x) => x.version === data.current && hasCatalog(x)) ||
+    data.versions.slice().reverse().find(hasCatalog);
   const outcomes = {};
   if (v) for (const g of v.gold) (outcomes[g.type] = outcomes[g.type] || []).push(g.outcome);
   const types = [...new Set([...Object.keys(data.type_text), ...Object.keys(outcomes),
@@ -330,7 +331,7 @@ function catalogView(data) {
   const split = (type) => (v && v.splits && v.splits.types[type]) || null;
   return `<h2>Question types${v ? ` <span class="count">in ${esc(v.version)}</span>` : ""}</h2>` +
     '<p class="muted small">Descriptions come from <code>dashboard/descriptions</code>; rows and outcomes come from the data.</p>' +
-    (v ? `<p class="downloads">Download ${esc(v.version)} ${downloadButtons(v, "gold", v.gold.length)}</p>` : "") +
+    (v?.gold.length ? `<p class="downloads">Download ${esc(v.version)} ${downloadButtons(v, "gold", v.gold.length)}</p>` : "") +
     families.map((family) => {
       const info = data.families[family] || {};
       const members = types.filter((t) => familyOf(t) === family);
@@ -339,7 +340,7 @@ function catalogView(data) {
         (members.length ? members.map((type) => {
           const counts = split(type);
           const rows = counts ? SPLITS.map((s) => `${s} ${counts[s] === undefined ? "—" : number(counts[s])}`).join(" · ") : "";
-          return `<div class="catalog-type"><div><span class="mono">${esc(type)}</span> <span class="name">${esc((v && v.names[type]) || "")}</span></div>` +
+          return `<div class="catalog-type"><div><span class="mono">${esc(type)}</span> <span class="name">${esc(v?.names?.[type] || "")}</span></div>` +
             (data.type_text[type] ? `<p class="type-text">${inline(data.type_text[type])}</p>` : "") +
             (rows || outcomes[type] ? `<p class="meta small">${rows}${rows && outcomes[type] ? "<br>" : ""}` +
               (outcomes[type] ? `gold outcomes: ${esc(outcomes[type].join("; "))}` : "") + "</p>" : "") + "</div>";
@@ -562,7 +563,9 @@ function start() {
     out.innerHTML = versionView(data, only, order.value);
     order.addEventListener("change", () => { out.innerHTML = versionView(data, only, order.value); });
   } else {
-    out.innerHTML = '<p class="muted">No corpus of this stage is on disk yet.</p>';
+    out.innerHTML = data.versions.some((v) => v.splits?.rows)
+      ? '<p class="muted">See the Versions and Question types tabs for published corpus counts.</p>'
+      : '<p class="muted">No corpus of this stage is on disk yet.</p>';
   }
 
   // Links name a tab (#versions), a pair (#v9-v10), a question type in a pair or

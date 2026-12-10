@@ -46,6 +46,15 @@ def splits(entry: dict) -> dict | None:
     manifest, and S2 per catalog case. None for a version whose corpus is not
     on disk.
     """
+    if receipt_path := entry.get("corpus_receipt"):
+        receipt = load(Path(receipt_path))
+        splits = receipt["splits"]
+        types = {}
+        for name, split in splits.items():
+            for case, count in split.get("case_rows", {}).items():
+                types.setdefault(case, {})[name] = count
+        return {"rows": {name: split["rows"] for name, split in splits.items()},
+                "replay": {}, "types": types}
     if receipt_path := entry.get("source_receipt"):
         receipt = load(Path(receipt_path))
         return {"rows": {name: split["rows"] for name, split in receipt["splits"].items()},

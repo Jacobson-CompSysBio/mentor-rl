@@ -1,0 +1,187 @@
+{
+  "schema_version": "mentor-rl-s3-release-v1",
+  "release_id": "s3_v1",
+  "artifact_id": "s3_v2",
+  "corpus_manifest": {
+    "path": "data/world_model_v4/corpora/s3_v2/manifest.json",
+    "sha256": "d3260fed3a47f801a145e14949653b835812d021781ddbce8de4648286984059"
+  },
+  "build_recipe": {
+    "path": "config/corpora/s3_v2.json",
+    "sha256": "5c4ffb6e64ec0d787d689f55f576adedcb8c61f84f9823444b01b7d669d44b6e"
+  },
+  "lattice": {
+    "path": "data/runtime/full_brain_context_lattice/manifest.json",
+    "sha256": "df407586d9ed4c06c608e54bf684eb403bc49b485b7d0604389629985faadd36"
+  },
+  "registry": {
+    "ensembl_release": 116,
+    "gene_population": {
+      "path": "data/world_model_v4/source_foundations/s2_v5_full_brain/genes.jsonl",
+      "sha256": "ef6795e12bcbc2288c243e41a41cdcb099f33f918308cdbddb4ac4d4d0ca6a33"
+    },
+    "path": "data/runtime/alias_registry/mygene_query_cache.json",
+    "sha256": "44f2fbcea56595caea5f59651532cfea50ce033296ce441e3b539a9f5859740c"
+  },
+  "splits": {
+    "train": {
+      "rows": 9728,
+      "max_tokens": 8190,
+      "distinct_contexts": 687,
+      "distinct_units": 9728,
+      "data": {
+        "path": "data/world_model_v4/corpora/s3_v2/train.jsonl",
+        "sha256": "53846f50bc041117d2f164846676044206704b7d4cb1d33fc28b9b2cfb0118f3"
+      },
+      "coverage": {
+        "path": "data/world_model_v4/corpora/s3_v2/train_coverage.json",
+        "sha256": "bbac260c26d330b5a5c72d6a9ce032899bc76e263f41d14a26c93d27d8ff1aa3"
+      },
+      "case_rows": {
+        "S3.1.1": 256,
+        "S3.1.2": 256,
+        "S3.1.3": 256,
+        "S3.1.4": 256,
+        "S3.1.5": 256,
+        "S3.1.6": 256,
+        "S3.2.1": 256,
+        "S3.2.2": 256,
+        "S3.2.3": 256,
+        "S3.2.4": 256,
+        "S3.2.5": 256,
+        "S3.2.6": 256,
+        "S3.2.7": 256,
+        "S3.2.8": 256,
+        "S3.3.1": 256,
+        "S3.3.2": 256,
+        "S3.3.3": 256,
+        "S3.3.4": 256,
+        "S3.3.5": 256,
+        "S3.3.6": 256,
+        "S3.3.7": 256,
+        "S3.3.8": 256,
+        "S3.4.1": 256,
+        "S3.4.2": 256,
+        "S3.4.3": 256,
+        "S3.4.4": 256,
+        "S3.4.5": 256,
+        "S3.4.6": 256,
+        "S3.4.7": 256,
+        "S3.4.8": 256,
+        "S3.5.1": 256,
+        "S3.5.2": 256,
+        "S3.5.3": 256,
+        "S3.5.4": 256,
+        "S3.5.5": 256,
+        "S3.5.6": 256,
+        "S3.5.7": 256,
+        "S3.5.8": 256
+      }
+    },
+    "validation": {
+      "rows": 1216,
+      "max_tokens": 8191,
+      "distinct_contexts": 295,
+      "distinct_units": 1216,
+      "data": {
+        "path": "data/world_model_v4/corpora/s3_v2/validation.jsonl",
+        "sha256": "78f0dff90f853518a43513c3d74d995229b75a280a1653f45970de6688de6665"
+      },
+      "coverage": {
+        "path": "data/world_model_v4/corpora/s3_v2/validation_coverage.json",
+        "sha256": "4a668afea8ffd1d76a4cb323e0aa74f59fb169ab2615c6f1faa393f18f0798e8"
+      },
+      "case_rows": {
+        "S3.1.1": 32,
+        "S3.1.2": 32,
+        "S3.1.3": 32,
+        "S3.1.4": 32,
+        "S3.1.5": 32,
+        "S3.1.6": 32,
+        "S3.2.1": 32,
+        "S3.2.2": 32,
+        "S3.2.3": 32,
+        "S3.2.4": 32,
+        "S3.2.5": 32,
+        "S3.2.6": 32,
+        "S3.2.7": 32,
+        "S3.2.8": 32,
+        "S3.3.1": 32,
+        "S3.3.2": 32,
+        "S3.3.3": 32,
+        "S3.3.4": 32,
+        "S3.3.5": 32,
+        "S3.3.6": 32,
+        "S3.3.7": 32,
+        "S3.3.8": 32,
+        "S3.4.1": 32,
+        "S3.4.2": 32,
+        "S3.4.3": 32,
+        "S3.4.4": 32,
+        "S3.4.5": 32,
+        "S3.4.6": 32,
+        "S3.4.7": 32,
+        "S3.4.8": 32,
+        "S3.5.1": 32,
+        "S3.5.2": 32,
+        "S3.5.3": 32,
+        "S3.5.4": 32,
+        "S3.5.5": 32,
+        "S3.5.6": 32,
+        "S3.5.7": 32,
+        "S3.5.8": 32
+      }
+    },
+    "test": {
+      "rows": 1216,
+      "max_tokens": 8189,
+      "distinct_contexts": 309,
+      "distinct_units": 1216,
+      "coverage": {
+        "path": "data/world_model_v4/corpora/s3_v2/test_coverage.json",
+        "sha256": "0924cca6bae50c8fa5f39ed4ef69de735a53d85d836aa99859c55a4288b795e2"
+      },
+      "case_rows": {
+        "S3.1.1": 32,
+        "S3.1.2": 32,
+        "S3.1.3": 32,
+        "S3.1.4": 32,
+        "S3.1.5": 32,
+        "S3.1.6": 32,
+        "S3.2.1": 32,
+        "S3.2.2": 32,
+        "S3.2.3": 32,
+        "S3.2.4": 32,
+        "S3.2.5": 32,
+        "S3.2.6": 32,
+        "S3.2.7": 32,
+        "S3.2.8": 32,
+        "S3.3.1": 32,
+        "S3.3.2": 32,
+        "S3.3.3": 32,
+        "S3.3.4": 32,
+        "S3.3.5": 32,
+        "S3.3.6": 32,
+        "S3.3.7": 32,
+        "S3.3.8": 32,
+        "S3.4.1": 32,
+        "S3.4.2": 32,
+        "S3.4.3": 32,
+        "S3.4.4": 32,
+        "S3.4.5": 32,
+        "S3.4.6": 32,
+        "S3.4.7": 32,
+        "S3.4.8": 32,
+        "S3.5.1": 32,
+        "S3.5.2": 32,
+        "S3.5.3": 32,
+        "S3.5.4": 32,
+        "S3.5.5": 32,
+        "S3.5.6": 32,
+        "S3.5.7": 32,
+        "S3.5.8": 32
+      }
+    }
+  },
+  "sealed_test_panel_id": "07c7ebdc559ad7b64317a5de50568357205b2abc973a1272ad68518b3bac2948"
+}

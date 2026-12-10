@@ -49,7 +49,7 @@ def gate_info(path: str | None, test_config: str | None = None) -> dict | None:
         if panel.get("generation_config_sha256") not in (None, hashlib.sha256(config.read_bytes()).hexdigest()):
             raise ValueError(f"{test_config} is not the generation config {path} was scored with")
     history = (json.loads(config.read_text()).get("generation", {}).get("history_policy")
-               if config.is_file() else None)
+               if config.is_file() else report.get("history_policy"))
     answer_key = (json.loads(evaluator.read_text()).get("test", {}).get("answer_key_sha256")
                   if evaluator.is_file() else panel.get("answer_key_sha256"))
 
