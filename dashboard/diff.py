@@ -183,7 +183,16 @@ def scan(entry: dict) -> dict:
     for row in read_rows(entry):
         trace, hashed = question_type(row), row_parts(row)
         parts[row["row_id"]], types[row["row_id"]] = hashed, trace
-        key = (trace, gold_key(row))
+        outcome = gold_key(row)
+        if trace.startswith("S4.") and row["metadata"].get("stratum"):
+            label = "stratum " + row["metadata"]["stratum"]
+            if trace == "S4.1.4":
+                answer = row["messages"][-1]["content"]["result"]
+                call = next(message["tool_call"] for message in row["messages"] if "tool_call" in message)
+                missing_seed = set(answer["outside_gene_ids"]) & set(call["arguments"]["seed_gene_ids"])
+                label += ", outside seed" if missing_seed else ", outside target"
+            outcome = (*outcome[:3], label)
+        key = (trace, outcome)
         key = KEYS.setdefault(key, key)
         keys[row["row_id"]] = key
         gold.setdefault(key, row)

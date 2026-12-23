@@ -1,0 +1,58 @@
+families:
+  S4.1:
+    title: Rank and score lookup
+    description: Read ranks, scores and Spearman distances, reuse matching saved evidence and handle genes outside the context.
+  S4.2:
+    title: Comparison
+    description: Compare genes within a walk or compare their walk vectors, checking reachability before ordering ranks.
+  S4.3:
+    title: Ranked retrieval
+    description: Retrieve top genes, order finite candidate sets and recognize a complete result shorter than the requested bound.
+  S4.4:
+    title: Elbow neighborhoods
+    description: Apply the runtime elbow cutoff, classify outside rank bands and calculate overlap from complete neighborhoods.
+  S4.5:
+    title: Leave-one-out support
+    description: Rank each member from the other members and apply its own cutoff when checking support or deciding what to drop.
+  S4.6:
+    title: Stability
+    description: Compare original walks with layer, seed or node removals using declared rank tolerance and neighborhood overlap.
+  S4.7:
+    title: Calibration and consistency
+    description: Calibrate Spearman distances within their context and compare the identities of saved walk results.
+types:
+  S4.1.1: Rank and score of a target in a seed-set walk
+  S4.1.2: Spearman distance between two single-gene walk vectors
+  S4.1.3: Reuse a matching observation or refresh a changed seed set or scope
+  S4.1.4: Seed or target outside the context universe
+  S4.2.1: Compare the ranks of two reachable genes in one walk
+  S4.2.2: Compare two candidates with an anchor by Spearman distance
+  S4.2.3: Report one or both targets as unreachable before comparing proximity
+  S4.3.1: Retrieve the top k reachable non-seed genes
+  S4.3.2: Rank a candidate set containing neighborhood and outside-band genes
+  S4.3.3: Retrieve the k closest other walk vectors by Spearman distance
+  S4.3.4: Return all reachable genes when fewer than k exist
+  S4.4.1: Partition candidates by strict membership below the runtime cutoff
+  S4.4.2: Classify a candidate as inside, just beyond, moderately beyond or far beyond
+  S4.4.3: Calculate intersection sizes and Jaccard overlap of complete neighborhoods
+  S4.5.1: Find the member with the largest leave-one-out rank
+  S4.5.2: Drop members failing their own leave-one-out cutoff
+  S4.5.3: Return an empty drop set when every member is supported
+  S4.5.4: Recognize a set with fewer than one third of members supported
+  S4.6.1: Compare target ranks before and after removing a layer
+  S4.6.2: Find the seed removal producing the smallest neighborhood overlap
+  S4.6.3: Compare node-removal ranks with the removed gene excluded in both walks
+  S4.7.1: Classify a pair using its context-wide Spearman-distance percentile
+  S4.7.2: Compare context, scope, seeds and targets before interpreting different saved ranks
+versions:
+  v1: >-
+    Every selected seed has complete reasoning, tool observations and the full
+    six-field answer envelope including summary. S3 v1 provides the reasoning
+    reference. The model reads runtime values from a derived undirected walk.
+    Membership requires rank below the elbow cutoff. At least one third of
+    leave-one-out members must be supported for a module. Rank stability uses
+    a factor of 1.1. The gate requires 99% valid trajectories and exact calls,
+    98% structured accuracy for S4.1, 90% for each of S4.2 through S4.4, 80%
+    for each of S4.5 through S4.7, and 80% pooled over just-beyond cases.
+    The S4.7.2 none stratum compares different targets from the same walk.
+    Same-target conflicting observations remain a source coverage gap.
