@@ -1,0 +1,60 @@
+{
+  "model": {
+    "model_id": "gpt-oss-120b-bf16",
+    "path": "../models/gpt-oss-120b-bf16",
+    "model_identity_sha256": "905e86330e48859268f5e51fd569acf619e6030e1508b37e6a82e61dcf0c7889",
+    "base_model_artifact_schema": "mentor-rl-base-model-artifact-v2",
+    "base_model_artifact_sha256": "b1713d10cbba7c69498037d7712c5988db95804dc62c614111e1f470d16449bc",
+    "weight_shard_count": 36
+  },
+  "generation": {
+    "num_nodes": 512,
+    "tasks_per_node": 1,
+    "gpus_per_node": 8,
+    "batch_size": 4,
+    "max_tool_call_tokens": 1024,
+    "max_final_prompt_tokens": 8191,
+    "max_new_tokens": 4096,
+    "max_total_tokens": 8192,
+    "maximum_tool_calls": 4,
+    "do_sample": false,
+    "enable_thinking": true,
+    "reasoning_effort": "low",
+    "history_policy": "retain_current_turn",
+    "seed": 900913,
+    "local_files_only": true
+  },
+  "tracking": {
+    "entity": "jail-ai",
+    "project": "mentor-sft",
+    "resume_training_run": true,
+    "resume_policy": "must",
+    "publish_after_complete_scoring": true
+  },
+  "evaluation_contract": "held_out_s4_structured_rollout_v1",
+  "gate": {
+    "profile": "s4_tiered_v1",
+    "minimum_valid_trajectory": 0.99,
+    "family_floors": {
+      "S4.1": 0.98,
+      "S4.2": 0.9,
+      "S4.3": 0.9,
+      "S4.4": 0.9,
+      "S4.5": 0.8,
+      "S4.6": 0.8,
+      "S4.7": 0.8
+    },
+    "minimum_just_beyond": 0.8,
+    "banded_types": [
+      "S4.3.2",
+      "S4.4.2",
+      "S4.5.2"
+    ],
+    "require_complete_coverage": true,
+    "require_network_used_false": true
+  },
+  "previous_evaluation_config": {
+    "path": "data/world_model_v4/corpora/s2_production_v6_8k_handoff/generation.json",
+    "sha256": "2950b2afb0cce6e68b35b9d91aee153c17e403aef8ed67efabe301c7132071b2"
+  }
+}

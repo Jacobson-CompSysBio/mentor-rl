@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from scripts.world_model_s0_comparison import file_sha256
 
-ARMS = {"oss120b-s0-full", "oss120b-s1-full", "oss120b-s2-full", "oss120b-s2-lora-r32", "oss120b-s3-full", "inkling-s0-lora-r32", "inkling-s0-full"}
+ARMS = {"oss120b-s0-full", "oss120b-s1-full", "oss120b-s2-full", "oss120b-s2-lora-r32", "oss120b-s3-full", "oss120b-s4-full", "inkling-s0-lora-r32", "inkling-s0-full"}
 
 
 def read(path):
@@ -77,7 +77,7 @@ def preflight(config_path, method_id, snapshot_sha256, matrix_sha256, parent_exp
     arm = select_arm(matrix, method_id)
     settings, topology = matrix["shared_settings"], arm["proposed_topology"]
     stage = matrix.get("stage", "s0")
-    require(stage in {"s0", "s1", "s2", "s3"}, "Unsupported native qualification stage")
+    require(stage in {"s0", "s1", "s2", "s3", "s4"}, "Unsupported native qualification stage")
     batch, dp = settings["global_batch_size"], topology["dp"]
     require(settings["num_train_epochs"] == (3 if stage == "s0" else 1), "Native recipe must use its stage's epoch count")
     require((topology["tp"], topology["pp"], topology["micro_batch_size"], topology["gradient_accumulation_steps"])
@@ -85,7 +85,7 @@ def preflight(config_path, method_id, snapshot_sha256, matrix_sha256, parent_exp
     require(int(os.environ.get("SLURM_JOB_NUM_NODES", os.environ.get("SLURM_NNODES", "0"))) == dp,
             f"Native qualification requires exactly {dp} nodes")
     require(int(os.environ.get("SLURM_NTASKS", "0")) == 8 * dp, f"Native qualification requires {8 * dp} ranks")
-    if stage in {"s2", "s3"}:
+    if stage in {"s2", "s3", "s4"}:
         require(settings["max_length"] == baseline["corpus"]["max_length"],
                 "Qualification context differs from the declared source corpus")
     cache_path, cache_identity = cache_location(matrix, baseline, arm["model"])
@@ -96,13 +96,20 @@ def preflight(config_path, method_id, snapshot_sha256, matrix_sha256, parent_exp
     require(len(data["train"]) == baseline["corpus"]["train_rows"], "Native pilot cache has the wrong training rows")
     require(len(data["validation"]) == baseline["corpus"]["validation_rows"], "Native pilot cache has the wrong validation rows")
     parent = None
-    if stage in {"s1", "s2", "s3"}:
+    if stage in {"s1", "s2", "s3", "s4"}:
         from scripts.world_model_comparison_handoff import validate_parent_export
         require(parent_export is not None and parent_report is not None, "Curriculum qualification requires its validated previous-stage parent")
         parent = validate_parent_export(Path(parent_export), matrix, arm,
                                        parent_validation_report=Path(parent_report))
     current_code = code_identity()
     require(current_code == snapshot["trainer_code_sha256"], "Trainer source identity differs from frozen receipt")
+    pilot_updates = int(os.environ.get("NATIVE_PILOT_UPDATES", "3"))
+    require(3 <= pilot_updates < math.ceil(len(data["train"]) / batch), "Pilot updates must fit within one incomplete epoch")
+    policy = settings.get("activation_checkpointing_overrides", {}).get(
+        arm["model"], settings.get("activation_checkpointing", "reentrant_with_routing_replay_v2"))
+    if policy == "reentrant_with_consistent_routing_v3":
+        require(pilot_updates >= 20 and os.environ.get("NATIVE_ROUTER_PARITY") == "1",
+                "Canonical routing requires twenty native updates and native router parity")
     return {"passed": True, "job_id": os.environ["SLURM_JOB_ID"], "method_id": method_id,
             "model": arm["model"], "mode": arm["mode"], "stage": stage, "parent": parent,
             "snapshot": str(ROOT), "snapshot_identity_sha256": snapshot_sha256,
@@ -116,6 +123,9 @@ def preflight(config_path, method_id, snapshot_sha256, matrix_sha256, parent_exp
             "epochs": settings["num_train_epochs"],
             "max_length": settings["max_length"],
             "updates_per_epoch": math.ceil(len(data["train"]) / batch),
+            "pilot_updates": pilot_updates,
+            "router_parity_path": os.environ.get("ROUTER_PARITY_OUTPUT"),
+            "activation_checkpointing": policy,
             "expected_full_updates": math.ceil(len(data["train"]) / batch) * settings["num_train_epochs"],
             "verification_seconds": time.monotonic() - started}
 
@@ -167,17 +177,19 @@ def verify_native(training_dir, preflight_report):
     from scripts.world_model_comparison_tracking import TRAIN_METRICS
 
     training = Path(training_dir).resolve()
-    if preflight_report["stage"] in {"s2", "s3"}:
+    if preflight_report["stage"] in {"s2", "s3", "s4"}:
         require(training.is_relative_to(ROOT / "data/world_model_v4/checkpoints/diagnostic_runs"),
                 "Qualification weights belong under diagnostic_runs")
     summary_path = training / "training_summary.json"
     summary = read(summary_path)
-    resumed_curriculum = preflight_report["stage"] in {"s1", "s2", "s3"}
-    step = 4 if resumed_curriculum else 3
+    resumed_curriculum = preflight_report["stage"] in {"s1", "s2", "s3", "s4"}
+    pilot_updates = preflight_report.get("pilot_updates", 3)
+    step = pilot_updates + 1 if resumed_curriculum else pilot_updates
     batch, dp = preflight_report["global_batch_size"], preflight_report["dp_size"]
-    expected = {"step": step, "invocation_updates": 1 if resumed_curriculum else 3,
+    expected = {"step": step, "invocation_updates": 1 if resumed_curriculum else pilot_updates,
                 "world_size": preflight_report["world_size"], "global_batch_size": batch,
-                "logical_rows_seen": 3 * batch, "row_exposures": 3 * batch, "physical_row_exposures": 3 * batch,
+                "logical_rows_seen": pilot_updates * batch, "row_exposures": pilot_updates * batch,
+                "physical_row_exposures": pilot_updates * batch,
                 "padding_rows_seen": 0, "total_training_steps": preflight_report["expected_full_updates"],
                 "updates_per_epoch": preflight_report["updates_per_epoch"],
                 "completed_training": False, "stopped_for_walltime": False,
@@ -187,7 +199,7 @@ def verify_native(training_dir, preflight_report):
         expected.update(logical_rows_seen=step * batch, row_exposures=step * batch, physical_row_exposures=step * batch,
             total_training_steps=preflight_report["expected_full_updates"],
             updates_per_epoch=preflight_report["expected_full_updates"], initialization=preflight_report["parent"],
-            activation_checkpointing="reentrant_with_routing_replay_v2")
+            activation_checkpointing=preflight_report.get("activation_checkpointing", "reentrant_with_routing_replay_v2"))
     for key, value in expected.items():
         require(summary.get(key) == value, f"Native training summary has unexpected {key}")
     for key in ("method_id", "model", "mode", "stage", "matrix_sha256", "cache_key", "code_sha256"):
@@ -214,14 +226,30 @@ def verify_native(training_dir, preflight_report):
         require(replay.get("forwards", 0) > 0 and replay.get("forwards") == replay.get("replays"),
                 "Resumed curriculum pilot did not replay every checkpointed layer")
         resumed = read(training.parent / "resume_source.json")
-        require(resumed["step"] == 3 and resumed["run_id"] == summary["run_id"], "Resume did not start from this pilot's step three")
+        require(resumed["step"] == pilot_updates and resumed["run_id"] == summary["run_id"], "Resume did not start from this pilot's final update")
         restored = summary.get("resume_verification") or {}
-        require(restored.get("global_steps") == 3 and restored.get("optimizer_steps") == [3],
+        require(restored.get("global_steps") == pilot_updates and restored.get("optimizer_steps") == [pilot_updates],
                 "Native resume did not restore actual Adam update counters")
-    if summary.get("activation_checkpointing") == "reentrant_with_routing_replay_v2":
+    if summary.get("activation_checkpointing") in {"reentrant_with_routing_replay_v2", "reentrant_with_consistent_routing_v3"}:
         replay = summary.get("routing_replay") or {}
         require(replay.get("forwards", 0) > 0 and replay.get("forwards") == replay.get("replays"),
                 "Routing replay did not replay every checkpointed layer")
+    if summary.get("activation_checkpointing") == "reentrant_with_consistent_routing_v3":
+        require(pilot_updates >= 20, "Canonical routing requires at least twenty native updates before resume")
+        require(replay.get("router_forwards", 0) == replay.get("router_replays", -1)
+                and replay.get("integrity_checks", 0) > 0,
+                "Canonical routers omitted replay or replica integrity checks")
+        parity_path = Path(preflight_report.get("router_parity_path") or "missing-router-parity")
+        parity = read(parity_path)
+        require(parity.get("passed") is True and (parity.get("tp"), parity.get("dp")) == (8, dp)
+                and parity.get("device") == "cuda"
+                and len(parity.get("cases", [])) == 2
+                and {case.get("model") for case in parity["cases"]} == {"gpt_oss", "inkling"}
+                and all(case.get("updates", 0) >= 20 for case in parity["cases"]),
+                "Canonical router gradient and optimizer parity did not pass on the native topology")
+        for name in ("scripts/moe_consistent_routing.py", "tests/test_moe_consistent_routing.py"):
+            require(parity.get("code_sha256", {}).get(name) == file_sha256(ROOT / name),
+                    "Router parity used different source: " + name)
     observed = {key for row in metrics for key in TRAIN_METRICS if row.get(key) is not None}
     require(observed == set(TRAIN_METRICS), "Native pilot did not measure all eight stratified loss curves")
     for row in metrics:

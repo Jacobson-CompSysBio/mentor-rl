@@ -23,7 +23,7 @@ if [[ -f .env ]]; then
 fi
 export MODE="${MODE:-smoke}" STAGE="${STAGE:-s0}"
 [[ "${MODE}" == smoke || "${MODE}" == pilot || "${MODE}" == train ]] || die "MODE must be smoke, pilot, or train."
-[[ "${STAGE}" == s0 || "${STAGE}" == s1 || "${STAGE}" == s2 || "${STAGE}" == s3 ]] || die "STAGE must be s0, s1, s2, or s3."
+[[ "${STAGE}" == s0 || "${STAGE}" == s1 || "${STAGE}" == s2 || "${STAGE}" == s3 || "${STAGE}" == s4 ]] || die "STAGE must be s0, s1, s2, s3, or s4."
 export METHOD_ID="${METHOD_ID:?METHOD_ID is required}"
 export RUN_CONFIG="${RUN_CONFIG:-config/world_model_${STAGE}_model_comparison.json}"
 export MATRIX_SHA256="${MATRIX_SHA256:?Use the submission helper to pin the config.}"
@@ -102,13 +102,20 @@ export MASTER_ADDR
 MASTER_ADDR="$(scontrol show hostnames "${SLURM_JOB_NODELIST}" | head -n 1)"
 export MASTER_PORT="$((20000 + SLURM_JOB_ID % 20000))"
 
+if [[ "${ROUTER_PARITY_ONLY:-0}" == 1 ]]; then
+  [[ "${MODE}" == pilot && "${WANDB_MODE}" == disabled ]] || die "Router parity requires a local-only pilot."
+  exec srun --kill-on-bad-exit=1 --cpu-bind=cores --gpu-bind=none --accel-bind=none \
+    "${COMPARISON_PYTHON}" tests/test_moe_consistent_routing.py --distributed \
+    --tp-size 8 --output "${ROUTER_PARITY_OUTPUT:?}"
+fi
+
 srun --kill-on-bad-exit=1 --cpu-bind=cores --gpu-bind=none --accel-bind=none bash -c '
   set -euo pipefail
   export RANK="${SLURM_PROCID}" WORLD_SIZE="${SLURM_NTASKS}" LOCAL_RANK="${SLURM_LOCALID}"
   mkdir -p "${TORCH_EXTENSIONS_DIR}"
   args=(--config "${RUN_CONFIG}" --expected-config-sha256 "${MATRIX_SHA256}"
         --method-id "${METHOD_ID}" --output-dir "${OUTPUT_DIR}")
-  [[ "${MODE}" != smoke ]] || args+=(--tiny-model --max-updates 2)
+  [[ "${MODE}" != smoke ]] || args+=(--tiny-model --max-updates "${PILOT_UPDATES}")
   [[ "${MODE}" != smoke || -z "${SMOKE_TP_SIZE:-}" ]] || args+=(--tensor-parallel-size "${SMOKE_TP_SIZE}")
   [[ "${MODE}" != pilot ]] || args+=(--max-updates "${PILOT_UPDATES}")
   [[ "${QUALIFY_LONGEST_BATCH}" != 1 ]] || args+=(--qualify-longest-batch)

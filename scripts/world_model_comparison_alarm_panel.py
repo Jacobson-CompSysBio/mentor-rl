@@ -17,7 +17,7 @@ from scripts.world_model_comparison_eval import (
 )
 
 ALARM_SEED = 900913
-ROWS_PER_TYPE = {"s0": 8, "s1": 1, "s2": 1, "s3": 1}
+ROWS_PER_TYPE = {"s0": 8, "s1": 1, "s2": 1, "s3": 1, "s4": 1}
 EXPECTED_TYPES = {"s0": 7, "s1": 65, "s2": 393}
 # S1 v11 adds six S1.5 context-ID types and trains S1.3.6 only.
 EXPECTED_S1_TYPES_BY_CORPUS = {"v11": 70}
@@ -31,7 +31,7 @@ class AlarmPanel(EvaluationPanel):
 
 
 def native_type(stage, question, answer):
-    value = (answer["scoring_metadata"]["catalog_case_id"] if stage in {"s2", "s3"}
+    value = (answer["scoring_metadata"]["catalog_case_id"] if stage in {"s2", "s3", "s4"}
              else question["metadata"]["source_trace"])
     if not isinstance(value, str) or not value:
         raise ValueError("An alarm question lacks its native task type")
@@ -170,8 +170,11 @@ def load_alarm_panel(matrix, stage=None, *, expected_panel_sha256=None):
     if stage == "s3":
         from runtime.world_model.s3.sampling import CASES
         expected_types = set(CASES)
+    if stage == "s4":
+        from runtime.world_model.s4.seeds import TYPES
+        expected_types = set(TYPES)
     panel = select_alarm_panel(source, expected_types=expected_types)
-    expected_count = len(expected_types) if lattice or stage == "s3" else EXPECTED_TYPES[stage]
+    expected_count = len(expected_types) if lattice or stage in {"s3", "s4"} else EXPECTED_TYPES[stage]
     if stage == "s1" and matrix.get("stage") == "s1":
         expected_count = EXPECTED_S1_TYPES_BY_CORPUS.get(matrix.get("corpus_version"), expected_count)
     if panel.selection["type_count"] != expected_count:

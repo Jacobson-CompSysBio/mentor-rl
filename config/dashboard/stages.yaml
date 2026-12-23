@@ -331,7 +331,35 @@ stages:
     contract: config/corpora/s3_v1_release_receipt.json
     descriptions: dashboard/descriptions/S3.yaml
 
-  - {stage: S4, status: planned}
+  - stage: S4
+    title: Random walk neighborhoods
+    status: built
+    current: v1
+    versions:
+      - version: v1
+        corpus_root: data/world_model_v4/corpora/s4_v1
+        corpus_receipt: data/world_model_v4/corpora/s4_v1/manifest.json
+        summary: >-
+          Random walk ranks and scores, Spearman distances, elbow neighborhoods,
+          leave-one-out support and perturbations. All 23 types and 43 sampling
+          strata have complete trajectories. The corpus contains 12,804 training
+          rows and 2,880 rows in each held-out split. The GPT-OSS-120B full
+          fine-tune passed the family and near-cutoff gates on both splits.
+        gate_report: dashboard/results/s4_v1/gpt-oss-120b-full-test.json
+    models:
+      - version: v1
+        model: gpt-oss-120b
+        method: full fine-tune from S3 v1
+        note: >-
+          Run 6195796 used batch size 184. The step 70 checkpoint scored
+          2,817 of 2,880 (97.81%) on validation and 2,807 of 2,880 (97.47%)
+          on the sealed test. Neighborhood overlap (S4.4.3) accounted for
+          48 of the 73 test errors.
+        report: dashboard/results/s4_v1/gpt-oss-120b-full-test.json
+        validation_report: dashboard/results/s4_v1/gpt-oss-120b-full-validation.json
+        wandb: jail-ai/mentor-sft/oss120b-s4-full-train-6195796
+    contract: data/world_model_v4/corpora/s4_v1/manifest.json
+    descriptions: dashboard/descriptions/S4.yaml
   - {stage: S5, status: planned}
   - {stage: S6, status: planned}
   - {stage: S7, status: planned}

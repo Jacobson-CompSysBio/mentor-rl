@@ -27,9 +27,10 @@ def launch_environment(tmp_path):
     (tmp_path / 'world_model_comparison.slurm').write_text('''#!/bin/bash
 set -euo pipefail
 echo "train|${PILOT_UPDATES}|${QUALIFY_LONGEST_BATCH}|${PARENT_EXPORT:-none}|${RESUME_CHECKPOINT:-none}" >> "${TRACE_PATH}"
-mkdir -p "${OUTPUT_DIR}/checkpoint-step-000003"
-echo complete > "${OUTPUT_DIR}/checkpoint-step-000003/CHECKPOINT_COMPLETE"
-echo '{"step":3,"run_id":"native-pilot"}' > "${OUTPUT_DIR}/checkpoint-step-000003/comparison_state.json"
+printf -v tag 'checkpoint-step-%06d' "${PILOT_UPDATES}"
+mkdir -p "${OUTPUT_DIR}/${tag}"
+echo complete > "${OUTPUT_DIR}/${tag}/CHECKPOINT_COMPLETE"
+echo "{\\"step\\":${PILOT_UPDATES},\\"run_id\\":\\"native-pilot\\"}" > "${OUTPUT_DIR}/${tag}/comparison_state.json"
 echo '{"step":4}' > "${OUTPUT_DIR}/training_summary.json"
 echo '{"train/loss":1.0}' > "${OUTPUT_DIR}/metrics.jsonl"
 ''')
@@ -89,6 +90,15 @@ def test_existing_s0_native_arm_retains_three_updates_without_curriculum_resume(
     subprocess.run(['bash', str(LAUNCHER)], env=env, check=True, capture_output=True, text=True)
     shell = (directory / 'shell-trace').read_text().splitlines()
     assert shell == ['node-preflight', 'train|3|0|none|none']
+
+
+def test_extended_native_pilot_resumes_from_twenty_to_twenty_one(launch_environment):
+    directory, env = launch_environment
+    env.update(STAGE='s4', METHOD_ID='oss120b-s4-full', NATIVE_PILOT_UPDATES='20')
+    subprocess.run(['bash', str(LAUNCHER)], env=env, check=True, capture_output=True, text=True)
+    shell = (directory / 'shell-trace').read_text().splitlines()
+    assert shell[1].startswith('train|20|1|')
+    assert shell[2].startswith('train|21|1|none|') and shell[2].endswith('checkpoint-step-000020')
 
 
 @pytest.mark.parametrize('change,message', [('production_weights', 'diagnostic_runs'), ('source_outside', 'launch_reports'),

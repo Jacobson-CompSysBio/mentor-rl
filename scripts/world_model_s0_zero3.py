@@ -40,7 +40,7 @@ def load_matrix(path: Path, expected_sha256: str | None = None):
     if stage == "s0":
         if matrix["initialization"] != "original_model_weights_no_curriculum_parent":
             raise ValueError("S0 comparison arms must start from original model weights")
-    elif stage in {"s1", "s2", "s3"}:
+    elif stage in {"s1", "s2", "s3", "s4"}:
         if (matrix["initialization"] != "previous_stage_export"
                 or matrix.get("parent_stage") != f"s{int(stage[1:]) - 1}"):
             raise ValueError("Curriculum training requires the preceding stage's export")
@@ -64,14 +64,46 @@ def load_matrix(path: Path, expected_sha256: str | None = None):
             pin = matrix[key]
             if file_sha256(ROOT / pin["path"]) != pin["sha256"]:
                 raise ValueError(f"The pinned comparison {key} changed")
-    if stage == "s3":
+    experiment = matrix.get("batch_size_experiment")
+    if experiment is not None:
+        if (stage not in {"s3", "s4"} or not isinstance(experiment, dict)
+                or set(experiment) != {"path", "sha256"}):
+            raise ValueError("A batch experiment requires one pinned reference recipe")
+        reference_path = (ROOT / experiment["path"]).resolve()
+        if not reference_path.is_relative_to(ROOT.resolve()):
+            raise ValueError("The batch experiment reference escaped the source root")
+        if file_sha256(reference_path) != experiment["sha256"]:
+            raise ValueError("The batch experiment reference recipe changed")
+        if "batch_size_experiment" in json.loads(reference_path.read_text()):
+            raise ValueError("Batch experiment references cannot be nested")
+        reference, _ = load_matrix(reference_path, experiment["sha256"])
+        if len(matrix["arms"]) != 1 or len(reference["arms"]) != 1:
+            raise ValueError("Batch experiments require a single reference arm")
+        arm = select_arm(matrix, matrix["arms"][0]["method_id"])
+        normalized = json.loads(json.dumps(matrix))
+        normalized.pop("batch_size_experiment")
+        normalized["shared_settings"]["global_batch_size"] = reference["shared_settings"]["global_batch_size"]
+        normalized["arms"][0]["proposed_topology"]["dp"] = reference["arms"][0]["proposed_topology"]["dp"]
+        if normalized != reference:
+            raise ValueError("A batch experiment may change only global batch size and data parallel size")
+    elif stage in {"s3", "s4"}:
         parent = json.loads((ROOT / matrix["previous_training_recipe"]["path"]).read_text())
         parent_arm = select_arm(parent, matrix["arms"][0]["parent_method_id"])
         arm = matrix["arms"][0]
-        if (matrix["shared_settings"] != parent["shared_settings"] or matrix["zero3"] != parent["zero3"]
+        # A declared canonical-router repair changes numerical execution,
+        # while retaining the preceding stage's objective and optimizer.
+        current_settings = dict(matrix["shared_settings"])
+        parent_settings = dict(parent["shared_settings"])
+        current_overrides = dict(current_settings.get("activation_checkpointing_overrides", {}))
+        parent_overrides = dict(parent_settings.get("activation_checkpointing_overrides", {}))
+        for model, policy in current_overrides.items():
+            if policy == "reentrant_with_consistent_routing_v3" and parent_overrides.get(model) == "reentrant_with_routing_replay_v2":
+                current_overrides[model] = parent_overrides[model]
+        current_settings["activation_checkpointing_overrides"] = current_overrides
+        if (current_settings != parent_settings or matrix["zero3"] != parent["zero3"]
                 or any(arm[key] != parent_arm[key] for key in
                        ("model", "mode", "lora", "implementation", "learning_rate", "proposed_topology"))):
-            raise ValueError("The S3 full fine-tune changed the qualified S2 training recipe")
+            raise ValueError("The full fine-tune changed the qualified preceding-stage training recipe")
     from scripts.world_model_comparison_data import resolve_baseline
     return matrix, resolve_baseline(matrix, json.loads(baseline.read_text()))
 
@@ -146,11 +178,11 @@ def cache_identity(matrix: dict, baseline: dict, model_name: str) -> dict:
                     "runtime/world_model/" + helper,
                 )
             }
-        elif matrix["stage"] == "s3":
-            identity["s3_renderer_sha256"] = {name: file_sha256(ROOT / name) for name in (
+        elif matrix["stage"] in {"s3", "s4"}:
+            identity[f"{matrix['stage']}_renderer_sha256"] = {name: file_sha256(ROOT / name) for name in (
                 "runtime/world_model/s2_3_tokens.py", "runtime/world_model/s2_production_adapter.py",
-                "runtime/world_model/s3/training.py", "runtime/world_model/s3/traces.py",
-                "runtime/world_model/s3/contract.py",
+                f"runtime/world_model/{matrix['stage']}/training.py", f"runtime/world_model/{matrix['stage']}/traces.py",
+                f"runtime/world_model/{matrix['stage']}/contract.py",
             )}
     return identity
 
@@ -457,14 +489,20 @@ def enable_activation_checkpointing(model, *, policy="reentrant_with_routing_che
             from scripts.inkling_training_memory import install_inkling_activation_offload
             model._inkling_memory_policy = install_inkling_activation_offload(model)
 
-    if policy == "reentrant_with_routing_replay_v2":
+    if policy in {"reentrant_with_routing_replay_v2", "reentrant_with_consistent_routing_v3"}:
         from functools import partial
         from scripts.s2_moe_checkpointing import reentrant_routing_checkpoint
         if model.config.model_type not in {"gpt_oss", "inkling_mm_model"}:
             raise ValueError("Reentrant top-k replay is qualified only for GPT-OSS and Inkling")
         model._routing_replay_statistics = {}
+        checkpoint_function = reentrant_routing_checkpoint
+        arguments = {"tp_group": tp_group}
+        if policy == "reentrant_with_consistent_routing_v3":
+            from scripts.moe_consistent_routing import install_consistent_routing, consistent_routing_checkpoint
+            install_consistent_routing(model, tp_group=tp_group, statistics=model._routing_replay_statistics)
+            checkpoint_function, arguments = consistent_routing_checkpoint, {}
         model._set_gradient_checkpointing(enable=True, gradient_checkpointing_func=partial(
-            reentrant_routing_checkpoint, tp_group=tp_group,
+            checkpoint_function, **arguments,
             statistics=model._routing_replay_statistics, use_reentrant=True,
         ))
         # Only layers with a router must replay a top-k (Inkling has dense layers).
@@ -473,7 +511,7 @@ def enable_activation_checkpointing(model, *, policy="reentrant_with_routing_che
             if getattr(module, "gradient_checkpointing", False) and callable(
                     getattr(module, "_gradient_checkpointing_func", None)):
                 module._gradient_checkpointing_func = partial(
-                    reentrant_routing_checkpoint, tp_group=tp_group,
+                    checkpoint_function, **arguments,
                     statistics=model._routing_replay_statistics, use_reentrant=True,
                     expect_routing=any(type(child).__name__ in routers for child in module.modules()))
         install_inkling_offload()

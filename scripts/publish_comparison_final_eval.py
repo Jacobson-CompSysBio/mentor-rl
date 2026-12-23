@@ -8,7 +8,7 @@ runs table compares arms on the same panel. Per-family and per-type detail
 stays in metrics.json and on the curriculum dashboard.
 
 The free-text summary is never scored here (AGENTS.md). S1 reports give
-structured-answer accuracy directly, and S2 reports give structured_accuracy
+structured-answer accuracy directly, and S2-S4 reports give structured_accuracy
 (status, result, continuation decision, provenance, blocked-reason presence,
 and the exact tool calls all correct). S0's final_answer_exact compares only
 the parsed structured payload (status, result, continuation decision); its
@@ -45,6 +45,7 @@ FIELDS = {
     "s1": ("structured_answer_accuracy", "valid_trajectory", "exact_tool_arguments"),
     "s2": ("structured_accuracy", "valid_trajectory", "exact_tool_calls"),
     "s3": ("structured_accuracy", "valid_trajectory", "exact_tool_calls"),
+    "s4": ("structured_accuracy", "valid_trajectory", "exact_tool_calls"),
 }
 
 

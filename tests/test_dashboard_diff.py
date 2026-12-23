@@ -148,3 +148,14 @@ def test_comparability_names_each_difference():
     assert comparability(gate(), gate(profile="tiered_v3", answer_key="other")) == [
         "the gate profiles differ (structured_95_v1, tiered_v3)", "the answer keys differ"]
     assert comparability(gate(), None) == ["a gate report is missing"]
+
+
+def test_s4_gold_traces_keep_each_sampling_stratum(tmp_path):
+    first = row('inside-row', 'Compare the rank with the cutoff.')
+    second = row('outside-row', 'Compare the outside rank with its band.')
+    for item, stratum in [(first, 'inside'), (second, 'just_beyond')]:
+        item['metadata'] = {'catalog_case_id': 'S4.4.2', 'question_family': 'S4.4', 'stratum': stratum}
+    entry = version(tmp_path / 's4_v1', [first, second])
+    found = scan(entry)
+    assert len(found['gold']) == 2
+    assert {key[1][-1] for key in found['gold']} == {'stratum inside', 'stratum just_beyond'}

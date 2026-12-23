@@ -1,10 +1,14 @@
 """Meaningful CPU checks for the four-arm ZeRO-3 trainer's shared contracts."""
 
 import copy
+from contextlib import redirect_stderr
+import io
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import torch
 import torch.nn.functional as F
@@ -18,6 +22,89 @@ from scripts.world_model_s0_zero3 import (
     export_weights, load_matrix, load_streamed_weights, local_update_indices,
     model_loader, tiny_config,
 )
+
+
+class ValidationReductionTests(unittest.TestCase):
+    @staticmethod
+    def engine(logits):
+        class Engine(torch.nn.Module):
+            device = torch.device('cpu')
+
+            def forward(self, **kwargs):
+                return SimpleNamespace(logits=logits)
+
+        return Engine()
+
+    @staticmethod
+    def row():
+        return {'input_ids': [1, 1, 1], 'completion_mask': [0, 1, 1], 'loss_segments': [0, 1, 1]}
+
+    def test_large_finite_validation_loss_remains_valid(self):
+        from scripts.train_sft_s0_zero3 import evaluate
+        from scripts.gpt_oss_memory_bounded import bounded_assistant_loss
+        logits = torch.tensor([[[1000., -1000.]] * 3], dtype=torch.bfloat16)
+        engine = self.engine(logits)
+        with patch('torch.distributed.all_reduce'), patch('torch.distributed.broadcast'):
+            loss, metrics = evaluate(engine, [self.row()], 0, 0, 1,
+                                     return_segments=True, loss_function=bounded_assistant_loss)
+        self.assertEqual(loss, 2000.)
+        self.assertEqual(metrics['eval/nll/reasoning'], 2000.)
+        self.assertTrue(engine.training)
+
+    def test_nonfinite_real_row_reports_its_identity_and_still_fails(self):
+        from scripts.train_sft_s0_zero3 import evaluate
+        from scripts.gpt_oss_memory_bounded import bounded_assistant_loss
+        for value in (float('nan'), float('inf')):
+            with self.subTest(value=value):
+                logits = torch.tensor([[[value, 0.]] * 3], dtype=torch.bfloat16)
+                log = io.StringIO()
+                with patch('torch.distributed.all_reduce'), patch('torch.distributed.broadcast'), \
+                        patch('torch.distributed.get_rank', return_value=7), redirect_stderr(log):
+                    with self.assertRaisesRegex(FloatingPointError, 'loss_sum=.*rows=1.0, expected=1'):
+                        evaluate(self.engine(logits), [self.row()], 0, 0, 1,
+                                 return_segments=True, loss_function=bounded_assistant_loss)
+                detail = json.loads(log.getvalue())
+                self.assertEqual(detail['global_rank'], 7)
+                self.assertEqual(detail['row_index'], 0)
+                self.assertEqual(detail['supervised_targets'], 2)
+                self.assertTrue(detail['real_row'])
+                self.assertIn(detail['loss'], ('nan', 'inf'))
+
+    def test_nonfinite_padding_cannot_poison_loss_or_segment_totals(self):
+        from scripts.train_sft_s0_zero3 import evaluate
+        from scripts.gpt_oss_memory_bounded import bounded_assistant_loss
+        engine = self.engine(torch.full((1, 3, 2), float('nan'), dtype=torch.bfloat16))
+
+        def reduce_other_real_rows(tensor, **kwargs):
+            # This replica has only a dummy slot. Simulate two other replicas
+            # contributing two real rows with four supervised tokens in total.
+            self.assertTrue(torch.isfinite(tensor).all())
+            self.assertEqual(tensor.abs().sum().item(), 0.)
+            if tensor.shape == (2,):
+                tensor.copy_(torch.tensor([2., 2.], dtype=tensor.dtype))
+            else:
+                tensor[0] = torch.tensor([4., 4., 2.], dtype=tensor.dtype)
+
+        log = io.StringIO()
+        with patch('torch.distributed.all_reduce', side_effect=reduce_other_real_rows), \
+                patch('torch.distributed.broadcast'), \
+                patch('torch.distributed.get_rank', return_value=2), redirect_stderr(log):
+            loss, metrics = evaluate(engine, [self.row(), self.row()], 0, 2, 3,
+                                     return_segments=True, loss_function=bounded_assistant_loss)
+        self.assertEqual(loss, 1.)
+        self.assertEqual(metrics['eval/nll/reasoning'], 1.)
+        self.assertFalse(json.loads(log.getvalue())['real_row'])
+
+    def test_coverage_failure_reports_actual_count_separately(self):
+        from scripts.train_sft_s0_zero3 import evaluate
+
+        def lose_count(tensor, **kwargs):
+            tensor[1] = 0.
+
+        with patch('torch.distributed.all_reduce', side_effect=lose_count), \
+                patch('torch.distributed.broadcast'):
+            with self.assertRaisesRegex(ValueError, 'row count mismatch: observed=0.0, expected=1'):
+                evaluate(self.engine(torch.zeros((1, 3, 2))), [self.row()], 0, 0, 1)
 
 
 class Zero3ComparisonTests(unittest.TestCase):

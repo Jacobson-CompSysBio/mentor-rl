@@ -1,0 +1,21 @@
+{
+  "corpus": {
+    "release_id": "s4_v1",
+    "artifact_id": "s4_v1",
+    "root": "data/world_model_v4/corpora/s4_v1",
+    "manifest_sha256": "4da4fe01719889575f2bbf4bdd46b62df7b7069696df01500c3f16c98294be28",
+    "max_length": 8192,
+    "max_tokens": {
+      "train": 5593,
+      "validation": 5671
+    },
+    "train_file": "train.jsonl",
+    "train_rows": 12804,
+    "train_sha256": "ad17b5f72d6b0aa10924c41184a6a965f38044ed3be7188c8a2eec8bfc5137c5",
+    "validation_file": "validation.jsonl",
+    "validation_rows": 2880,
+    "validation_sha256": "3f77ad2b39b65132debc47f0f38106143e6d36005114683a6a725a7d658d1d91",
+    "evaluator_manifest_sha256": "5d488158ab8ed88c57c27749a4c31e837f6513b82e9c1c15de70c70cbb8cbebe",
+    "test_panel_id": "9530132411a1abc7207feeae337f742258ddcf5986dbe72e5cdf5c2b82db8383"
+  }
+}

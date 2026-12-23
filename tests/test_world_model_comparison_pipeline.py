@@ -16,6 +16,48 @@ from scripts import run_world_model_comparison_eval as runner
 
 
 class PipelineTests(unittest.TestCase):
+    def test_user_qualification_waiver_is_bound_to_the_production_launch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            matrix = Path(temporary) / "matrix.json"
+            matrix.write_text("{}")
+            waiver = {"authorized_by": "user", "instruction": "Skip qualification and run production",
+                "method_id": "oss120b-s4-full", "matrix_sha256": pipeline.file_sha256(matrix),
+                "source_receipt_sha256": "source"}
+            plan = {"qualification_waiver": waiver, "source_receipt": {"sha256": "source"}}
+            spec = {"method_id": "oss120b-s4-full"}
+            result = pipeline.verify_routing_qualification(plan, matrix, spec)
+            self.assertEqual(result["status"], "waived")
+            self.assertNotIn("passed", result)
+            for key, bad in (("authorized_by", "agent"), ("instruction", ""),
+                             ("method_id", "other"), ("matrix_sha256", "old"),
+                             ("source_receipt_sha256", "old")):
+                with self.subTest(key=key), self.assertRaisesRegex(ValueError, "waiver differs"):
+                    pipeline.verify_routing_qualification(
+                        dict(plan, qualification_waiver=dict(waiver, **{key: bad})), matrix, spec)
+
+    def test_canonical_routing_production_requires_matching_completed_qualification(self):
+        from scripts import train_sft_s0_zero3 as trainer
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            matrix = root / "matrix.json";matrix.write_text("{}")
+            evidence = root / "qualification.json"
+            plan = {"qualification_evidence": {"path": str(evidence)}, "source_receipt": {"sha256": "source"}}
+            spec = {"method_id": "oss120b-s4-full"}
+            with self.assertRaisesRegex(ValueError, "passed native qualification"):
+                pipeline.verify_routing_qualification(plan, matrix, spec)
+            report = {"passed": True, "method_id": spec["method_id"], "job_id": "123",
+                "matrix_sha256": pipeline.file_sha256(matrix), "code_sha256": {"router": "code"},
+                "source_receipt_sha256": "source", "optimizer_updates": 21,
+                "preflight": {"activation_checkpointing": "reentrant_with_consistent_routing_v3", "pilot_updates": 20}}
+            evidence.write_text(json.dumps(report))
+            with patch.object(trainer, "code_identity", return_value={"router": "code"}):
+                self.assertEqual(pipeline.verify_routing_qualification(plan, matrix, spec)["job_id"], "123")
+                for key, bad in (("optimizer_updates", 4), ("source_receipt_sha256", "old"),
+                                 ("code_sha256", {"router": "old"}), ("passed", False)):
+                    evidence.write_text(json.dumps(dict(report, **{key: bad})))
+                    with self.assertRaisesRegex(ValueError, "differs from the production"):
+                        pipeline.verify_routing_qualification(plan, matrix, spec)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -58,6 +100,17 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("--ntasks=128", command)
         self.assertIn("--time=2:00:00", command)
         self.assertEqual(run.call_args.kwargs["env"]["COMPARISON_PLAN_SHA256"], pipeline.file_sha256(self.root / "plan.json"))
+
+    def test_parallel_run_watcher_uses_its_own_scheduler_name(self):
+        self.plan["job_name_suffix"] = "b1882"
+        self.enable_alarms()
+        pipeline.write_json(self.root / "plan.json", self.plan)
+        name = pipeline.job_name(self.plan, self.arm, "s0", "alarm_watch")
+        self.assertEqual(name, f"cmp_{self.arm}_alarm_watch_b1882")
+        self.assertNotEqual(name, pipeline.job_name({}, self.arm, "s0", "alarm_watch"))
+        with patch.object(pipeline.subprocess, "run", return_value=SimpleNamespace(stdout="567;frontier\n")) as run:
+            pipeline.submit(self.root / "plan.json", self.plan, self.arm, "s0", "alarm_watch")
+        self.assertIn(f"--job-name={name}", run.call_args.args[0])
 
     def test_array_evaluation_records_its_receipt_and_queues_the_merge(self):
         # A range of replica indices once crashed the receipt write after the

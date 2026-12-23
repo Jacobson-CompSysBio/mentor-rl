@@ -1,0 +1,71 @@
+{
+  "corpus_id": "s4_v1",
+  "lattice": {
+    "path": "data/runtime/full_brain_context_lattice/manifest.json",
+    "sha256": "df407586d9ed4c06c608e54bf684eb403bc49b485b7d0604389629985faadd36"
+  },
+  "registry": {
+    "path": "data/runtime/alias_registry/mygene_query_cache.json",
+    "sha256": "44f2fbcea56595caea5f59651532cfea50ce033296ce441e3b539a9f5859740c",
+    "ensembl_release": 116,
+    "gene_population": {
+      "path": "data/world_model_v4/source_foundations/s2_v5_full_brain/genes.jsonl",
+      "sha256": "ef6795e12bcbc2288c243e41a41cdcb099f33f918308cdbddb4ac4d4d0ca6a33"
+    }
+  },
+  "walk": {
+    "rwr_program": "/lustre/orion/syb114/proj-shared/Personal/smithkp/sandbox/rwr_hpc/build_test/apps/rwr/rwr_wrapper",
+    "rwr_sha256": "81ffa1b28b8744da37e4de7f006bafe3eefa0d966dbfd6a63ff406279e4e7643",
+    "rwr_direction": "native_undirected_walk_csr",
+    "restart": 0.7,
+    "delta": 0.5,
+    "threshold": 1e-10,
+    "reduction": "geometric",
+    "distance": "spearman",
+    "call_timeout_seconds": 1800
+  },
+  "rules": {
+    "ranking": "rwr_encoding_desc_min_rank_seed_excluded",
+    "cutoff": "geometric_elbow_v1",
+    "membership": "rank < cutoff",
+    "band_multiples": [2, 10],
+    "module": "at least one third of members supported",
+    "module_min_supported_share": "1/3",
+    "least_supported": "highest leave-one-out rank",
+    "proximity_tolerance": 1.1,
+    "overlap_digits": 3,
+    "vector_metric": "spearman_distance",
+    "percentile_classes": [5, 95]
+  },
+  "sampling": {
+    "seed": 20261210,
+    "split_buckets": {"train": 8, "validation": 1, "test": 1},
+    "pen_layer_cap": 60,
+    "quotas": {
+      "type": {"train": 512, "validation": 96, "test": 96},
+      "band": {"train": 256, "validation": 96, "test": 96}
+    },
+    "per_context": 2,
+    "context_overfill": 1.5,
+    "min_caps": {"S4.4.3": 3, "S4.6.3": 2},
+    "vector_contexts": {"train": 64, "validation": 24, "test": 24},
+    "proposals_per_seed": 4,
+    "redraws": 32,
+    "singles": 64,
+    "single_seed_share": 0.5,
+    "scoped_share": 0.25,
+    "random_set_share": 0.25,
+    "seed_set_size": [2, 20],
+    "member_set_size": [3, 24],
+    "candidates": [4, 12],
+    "top_k": [1, 30],
+    "listed_neighborhood_cap": 60,
+    "overlap_partners": 8,
+    "scopes_per_context": 2,
+    "scope_layers": [2, 4],
+    "removed_layers_per_context": 2,
+    "removed_nodes_per_context": 8,
+    "outside_registry_share": 0.35,
+    "shards": 32
+  }
+}
