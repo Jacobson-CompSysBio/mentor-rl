@@ -99,7 +99,7 @@ def render_native_prompt(messages, tools, *, tokenizer, model_name, stage, reaso
     field = "thinking" if model_name == "gpt_oss_120b" else "reasoning_content"
     adapted = ReasoningTokenizer(tokenizer, field)
     prompt = adapted.apply_chat_template(
-        messages, tools=tools if stage in {"s2", "s3"} else renderable_v3_tools(tools),
+        messages, tools=tools if stage in {"s2", "s3", "s4"} else renderable_v3_tools(tools),
         tokenize=False, add_generation_prompt=True, enable_thinking=True,
         reasoning_effort=reasoning_effort, strftime_now=verification_clock,
     )
@@ -167,7 +167,7 @@ def generate_trajectory(stage, question, *, backend, model_name, settings,
                               history_policy=settings.get("history_policy", "retain_current_turn"))
         turns = s1.maximum_tool_calls(question["record_id"]) + 1
         advance, finish = s1.advance_trajectory, s1.prediction_from_state
-    elif stage in {"s2", "s3"}:
+    elif stage in {"s2", "s3", "s4"}:
         if fixture is None or fixture.get("row_id") != question["row_id"]:
             raise ValueError("Structured generation requires this question's isolated tool fixture")
         state = s2._new_state(question, s2._validate_fixture(fixture))
@@ -323,6 +323,7 @@ def evaluation_implementation_hashes():
     paths = {Path(__file__), ROOT / "runtime/world_model_training.py"}
     paths.update((ROOT / "runtime/world_model").glob("*.py"))
     paths.update((ROOT / "runtime/world_model/s3").glob("*.py"))
+    paths.update((ROOT / "runtime/world_model/s4").glob("*.py"))
     paths.update((ROOT / "runtime/world_model").glob("*.yaml"))
     paths.update(ROOT / "scripts" / name for name in (
         "world_model_s0_comparison.py", "world_model_comparison_data.py", "world_model_s0_zero3.py",
@@ -360,6 +361,9 @@ def generation_config(matrix, stage):
     if reference is None:
         path = ROOT / EVAL_CONFIGS[stage]
         return path, json.loads(path.read_text()), None
+    if stage == "s4" and set(reference) == {"path", "sha256"}:
+        path = ROOT / reference["path"]
+        return path, _read_pinned_json(path, reference["sha256"]), None
     if stage == "s3" and set(reference) == {"path", "sha256"}:
         path = ROOT / reference["path"]
         inherited = _read_pinned_json(path, reference["sha256"])
@@ -465,10 +469,13 @@ def stratified_sample(questions, answers, *, rows, seed):
             {key: row for key, row in answers.items() if key in selected}, identity)
 
 
-def s3_panel_rows(corpus, split):
+def s3_panel_rows(corpus, split, stage="s3"):
     """Load validation traces or the separately published, sealed S3 test panel."""
     from runtime.world_model.s2_production_adapter import evaluation_target
-    from runtime.world_model.s3.training import validate_row
+    if stage == "s4":
+        from runtime.world_model.s4.training import validate_row
+    else:
+        from runtime.world_model.s3.training import validate_row
     from scripts.build_world_model_s2_generation_bundle import _tool_fixture, _validate_question
     from scripts.evaluate_world_model_s2 import PUBLIC_METADATA_KEYS
 
@@ -489,6 +496,22 @@ def s3_panel_rows(corpus, split):
             raise ValueError("The S3 sealed panel is incomplete")
         for question in questions.values():
             _validate_question(question, routes)
+        if stage == "s4":
+            # Scoring strata are private metadata of the already sealed traces.
+            trace_pin = manifest["splits"]["test"]
+            path = directory / trace_pin["path"]
+            if file_sha256(path) != trace_pin["sha256"] or path.stat().st_mode & 0o077:
+                raise ValueError("The sealed S4 scoring metadata changed")
+            strata = {}
+            with path.open() as stream:
+                for line in stream:
+                    row = json.loads(line)
+                    strata[row["row_id"]] = row["metadata"]["stratum"]
+            if strata.keys() != answers.keys():
+                raise ValueError("The sealed S4 stratum coverage changed")
+            for key, answer in answers.items():
+                answer["scoring_metadata"]["stratum"] = strata[key]
+            details = details | {"scoring_strata_sha256": stable_sha256(strata)}
         return evaluator, manifest_sha, details, questions, answers, {
             key: _tool_fixture(answers[key], question) for key, question in questions.items()}
 
@@ -502,6 +525,8 @@ def s3_panel_rows(corpus, split):
                           "metadata": {name: meta[name] for name in sorted(PUBLIC_METADATA_KEYS)}}
         answers[key] = {"row_id": key, "scoring_metadata": {name: meta[name] for name in
                         ("question_family", "catalog_case_id")}, "target": evaluation_target(row)}
+        if stage == "s4":
+            answers[key]["scoring_metadata"]["stratum"] = meta["stratum"]
     details = {"questions_sha256": stable_sha256(questions), "answer_key_sha256": stable_sha256(answers),
                "row_count": len(questions), "validation_source_sha256": corpus["validation_sha256"]}
     details["validation_panel_id"] = stable_sha256(details)
@@ -524,7 +549,7 @@ def load_panel(matrix, evaluated_stage, split, *, validation_report=None, export
     from runtime.world_model.contract import load_contract
     from scripts.world_model_s0_zero3 import load_matrix
     from scripts.world_model_comparison_data import resolve_baseline, corpus_context
-    stages = ("s0", "s1", "s2", "s3")
+    stages = ("s0", "s1", "s2", "s3", "s4")
     checkpoint_stage = matrix.get("stage", "s0")
     if evaluated_stage not in stages or split not in {"validation", "test"}:
         raise ValueError("Expected a supported stage and validation/test split")
@@ -547,17 +572,19 @@ def load_panel(matrix, evaluated_stage, split, *, validation_report=None, export
         baseline = resolve_baseline(matrix, _read_pinned_json(
             ROOT / matrix["baseline_config"], matrix["baseline_config_sha256"]))
         stage_matrix = matrix
-    elif checkpoint_stage == "s3" and evaluated_stage == "s2":
-        pin = matrix["qualified_parent_recipe"]
-        stage_matrix, baseline = load_matrix(ROOT / pin["path"], pin["sha256"])
+    elif checkpoint_stage in {"s3", "s4"} and evaluated_stage in {"s2", "s3"}:
+        stage_matrix = matrix
+        while stage_matrix["stage"] != evaluated_stage:
+            pin = stage_matrix["qualified_parent_recipe"]
+            stage_matrix, baseline = load_matrix(ROOT / pin["path"], pin["sha256"])
         evaluation_matrix = stage_matrix
     else:
         stage_matrix, baseline = load_matrix(ROOT / f"config/world_model_{evaluated_stage}_model_comparison.json")
     config_path, config, frozen = generation_config(evaluation_matrix, evaluated_stage)
     contract, fixtures, runtime = load_contract(), {}, None
     source_index_sha256 = None
-    if evaluated_stage == "s3":
-        manifest_path, manifest_sha, details, questions, answers, fixtures = s3_panel_rows(baseline["corpus"], split)
+    if evaluated_stage in {"s3", "s4"}:
+        manifest_path, manifest_sha, details, questions, answers, fixtures = s3_panel_rows(baseline["corpus"], split, evaluated_stage)
         manifest = {}
     elif evaluated_stage == "s0":
         if split == "test":
@@ -670,6 +697,8 @@ def load_panel(matrix, evaluated_stage, split, *, validation_report=None, export
         "generation_config_sha256": file_sha256(config_path),
         "adapter_sha256": file_sha256(Path(__file__)),
         "implementation_sha256": evaluation_implementation_hashes()}
+    if "scoring_strata_sha256" in details:
+        identity["scoring_strata_sha256"] = details["scoring_strata_sha256"]
     if "validation_source_sha256" in details:
         identity["validation_source_sha256"] = details["validation_source_sha256"]
     if sample_identity is not None:
@@ -702,15 +731,15 @@ def score_panel(panel, predictions, *, export_dir, generation_manifest=None, dia
     """
     export, export_sha, completed = _export_identity(export_dir)
     if (panel.split == "validation" and panel.stage != export["stage"]
-            or ("s0", "s1", "s2", "s3").index(panel.stage) > ("s0", "s1", "s2", "s3").index(export["stage"])):
+            or ("s0", "s1", "s2", "s3", "s4").index(panel.stage) > ("s0", "s1", "s2", "s3", "s4").index(export["stage"])):
         raise ValueError("Evaluation panel does not match the checkpoint's curriculum stage")
     if not predictions or not set(predictions).issubset(panel.questions):
         raise ValueError("Predictions must cover nonempty known panel rows")
-    id_key = "row_id" if panel.stage in {"s2", "s3"} else "record_id"
+    id_key = "row_id" if panel.stage in {"s2", "s3", "s4"} else "record_id"
     for key, prediction in predictions.items():
         if prediction.get(id_key) != key or type(prediction.get("network_used_false")) is not bool:
             raise ValueError("Prediction identity or offline execution flag is malformed")
-        if panel.stage in {"s2", "s3"}:
+        if panel.stage in {"s2", "s3", "s4"}:
             from scripts.run_world_model_s2_exact_generation import _validate_prediction
             _validate_prediction(prediction, require_network_guard=False)
         elif panel.stage == "s1":
@@ -783,10 +812,16 @@ def score_panel(panel, predictions, *, export_dir, generation_manifest=None, dia
             generation=generation,
             questions={key: {"question_family": row["metadata"]["question_family"]} for key, row in questions.items()},
             answers=panel.answers, predictions=predictions, gate_profile=panel.gates["profile"],
-            minimum_structured_accuracy=panel.gates["minimum_structured_accuracy"],
-            **({"evaluation_contract": panel.identity["evaluation_contract"]} if panel.stage == "s3" else {}))
-        metrics["gate"]["checks"] = {"structured_answer_accuracy": metrics["gate"]["passed"] is True,
-            "network_used_false": all(row.get("network_used_false") is True for row in predictions.values())}
+            minimum_structured_accuracy=panel.gates.get("minimum_structured_accuracy"),
+            **({"evaluation_contract": panel.identity["evaluation_contract"]} if panel.stage in {"s3", "s4"} else {}))
+        if panel.stage == "s4":
+            from runtime.world_model.s4.evaluation import tiered_gate
+            metrics["gate"] = tiered_gate(report["records"], panel.answers, panel.gates)
+            metrics["gate"]["checks"]["network_used_false"] = all(
+                row.get("network_used_false") is True for row in predictions.values())
+        else:
+            metrics["gate"]["checks"] = {"structured_answer_accuracy": metrics["gate"]["passed"] is True,
+                "network_used_false": all(row.get("network_used_false") is True for row in predictions.values())}
     checks = metrics["gate"]["checks"]
     # The legacy S0 summary calls this record_count; curriculum handoffs share
     # the S1/S2 row_count field while retaining every original diagnostic.

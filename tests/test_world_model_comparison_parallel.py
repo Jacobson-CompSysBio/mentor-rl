@@ -28,7 +28,7 @@ def _config(model_name):
     return tiny_config(AutoConfig.from_pretrained(path, local_files_only=True), vocab_size=64), matrix
 
 
-def _worker(rank, world_size, rendezvous, output, device_kind="cpu"):
+def _worker(rank, world_size, rendezvous, output, device_kind="cpu", policy="reentrant_with_routing_replay_v2"):
     import torch.distributed as dist
 
     torch.set_num_threads(1)
@@ -75,10 +75,10 @@ def _worker(rank, world_size, rendezvous, output, device_kind="cpu"):
                     for name, value in candidate.named_buffers():
                         value.copy_(expected_buffers[name])
                 install_training_tp(candidate, parallel)
-                if mode == "full":
+                if mode == "full" or policy == "reentrant_with_consistent_routing_v3":
                     # Both models replay routes; Inkling's offload wraps the replay.
                     candidate.train()
-                    enable_activation_checkpointing(candidate, policy="reentrant_with_routing_replay_v2",
+                    enable_activation_checkpointing(candidate, policy=policy,
                                                     tp_group=parallel.tp_group)
                 with unittest.TestCase().assertRaises(ValueError):
                     install_training_tp(candidate, parallel)
@@ -200,6 +200,13 @@ class ParallelTrainingTests(unittest.TestCase):
             report = json.loads(output.read_text())
             self.assertTrue(report["passed"])
             self.assertEqual(len(report["cases"]), 4)
+
+    def test_canonical_router_full_model_gradients_optimizer_and_export(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "parity.json"
+            torch.multiprocessing.spawn(_worker, args=(4, str(Path(directory) / "rendezvous"), str(output),
+                "cpu", "reentrant_with_consistent_routing_v3"), nprocs=4, join=True)
+            self.assertTrue(json.loads(output.read_text())["passed"])
 
 
 if __name__ == "__main__":

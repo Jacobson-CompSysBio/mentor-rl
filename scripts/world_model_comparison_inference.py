@@ -264,6 +264,12 @@ class ComparisonInferenceBackend:
                                              tiny=self.tiny, cpu=cpu)
         self.model.requires_grad_(False)
         self.model.eval()
+        routing_policy = matrix["shared_settings"].get("activation_checkpointing_overrides", {}).get(
+            arm["model"], matrix["shared_settings"].get("activation_checkpointing"))
+        if routing_policy == "reentrant_with_consistent_routing_v3":
+            from scripts.moe_consistent_routing import install_consistent_routing
+            self.routing_statistics = {}
+            install_consistent_routing(self.model, tp_group=dist.group.WORLD, statistics=self.routing_statistics)
         self.model.config.use_cache = True
         self.model.config.get_text_config().use_cache = True
         # Stop tokens belong to the native chat format, so read them from the

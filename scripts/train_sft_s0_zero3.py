@@ -102,6 +102,7 @@ def code_identity():
     names = [
         "scripts/train_sft_s0_zero3.py", "scripts/world_model_s0_zero3.py",
         "scripts/s0_zero3_experts.py", "scripts/s2_moe_checkpointing.py",
+        "scripts/moe_consistent_routing.py", "scripts/tp_replica_state.py",
         "scripts/gpt_oss_memory_bounded.py",
         "scripts/world_model_s0_comparison.py",
         "runtime/world_model_training.py", "runtime/world_model/contract.py",
@@ -117,6 +118,7 @@ def code_identity():
         "runtime/world_model/s2_production_adapter.py", "runtime/world_model/s2_production_replay.py",
         "runtime/world_model/s2_3_tokens.py", "runtime/world_model/s2_training_v3.py",
         "runtime/world_model/s2_training_v4.py",
+        "runtime/world_model/s4/training.py", "runtime/world_model/s4/contract.py",
     ]
     return {name: file_sha256(ROOT / name) for name in names}
 
@@ -185,17 +187,35 @@ def evaluate(engine, rows, pad_token_id, rank, world, *, return_segments=False, 
     engine.eval()
     sums = torch.zeros(2, dtype=torch.float64, device=engine.device)
     segment_totals = empty_segment_totals(engine.device) if return_segments else None
+    nonfinite_rows = 0
     with torch.no_grad():
         for index, real in evaluation_indices(len(rows), rank, world):
+            module = getattr(engine, "module", engine)
+            if hasattr(module, "_routing_replay_statistics"):
+                module._routing_replay_statistics["context"] = {
+                    "phase": "validation", "row_index": index, "real_row": bool(real)}
             batch = collate([rows[index]], pad_token_id, engine.device, return_segments=return_segments)
             inputs, labels = batch[:2]
             if return_segments:
                 values, totals = loss_function(engine(**inputs, use_cache=False).logits, labels, segments=batch[2])
-                segment_totals.add_(totals, alpha=real)
                 value = values[0]
             else:
                 value = loss_function(engine(**inputs, use_cache=False).logits, labels)[0]
-            sums[0] += value.double() * real
+            if not torch.isfinite(value):
+                if nonfinite_rows < 2:
+                    print(json.dumps({"event": "validation_nonfinite_row",
+                        "global_rank": torch.distributed.get_rank(), "dp_rank": rank,
+                        "row_index": index, "real_row": bool(real),
+                        "input_tokens": labels.shape[1],
+                        "supervised_targets": int((labels[:, 1:] != -100).sum()),
+                        "loss": str(value.item())}), file=sys.stderr, flush=True)
+                nonfinite_rows += 1
+            # All ranks still run padding forwards for ZeRO/TP collectives,
+            # but zero multiplication cannot exclude NaN or infinity.
+            if real:
+                sums[0] += value.double()
+                if return_segments:
+                    segment_totals.add_(totals)
             sums[1] += real
     torch.distributed.all_reduce(sums, group=group)
     # Each tensor-parallel rank reduces over its own data-parallel group, and
@@ -204,8 +224,13 @@ def evaluate(engine, rows, pad_token_id, rank, world, *, return_segments=False, 
     # Every rank adopts global rank 0's sums so the loss, the best-checkpoint
     # choice and the state each TP rank saves match rank 0's receipt.
     torch.distributed.broadcast(sums, src=0)
-    if int(sums[1].item()) != len(rows) or not torch.isfinite(sums[0]):
-        raise ValueError("Validation was incomplete or nonfinite")
+    loss_sum, row_count = sums.tolist()
+    if row_count != len(rows):
+        raise ValueError(f"Validation row count mismatch: observed={row_count!r}, "
+                         f"expected={len(rows)}, loss_sum={loss_sum!r}")
+    if not math.isfinite(loss_sum):
+        raise FloatingPointError(f"Validation loss sum is nonfinite: loss_sum={loss_sum!r}, "
+                                 f"rows={row_count!r}, expected={len(rows)}")
     engine.train()
     loss = (sums[0] / sums[1]).item()
     return (loss, reduce_loss_segment_metrics(segment_totals, "eval", group=group)) if return_segments else loss
@@ -304,6 +329,10 @@ def main():
         os.environ["DS_ACCELERATOR"] = "cpu"
     from scripts.world_model_comparison_runtime import configure_training_environment
     runtime_environment = configure_training_environment(arm["model"])
+    if checkpointing_policy == "reentrant_with_consistent_routing_v3" and not args.cpu_smoke:
+        if os.environ.get("NCCL_PROTO") != "Simple":
+            raise ValueError("Canonical router qualification requires the verified NCCL_PROTO=Simple transport")
+        runtime_environment["NCCL_PROTO"] = os.environ["NCCL_PROTO"]
     import torch
     import deepspeed
     import transformers
@@ -513,6 +542,12 @@ def main():
         parent_name, _, field = name.rpartition(".")
         model.get_submodule(parent_name)._buffers[field] = value.to(engine.device)
     del fp32_buffers
+    # Replicated attention/embedding/router state must stay identical across TP
+    # ranks; each TP rank otherwise steps its own DP-reduced copy (job 6193009).
+    replicas = None
+    if parallel is not None and parallel.tp_size > 1:
+        from scripts.tp_replica_state import TPReplicaState
+        replicas = TPReplicaState(model, parallel)
     output = args.output_dir.resolve()
     state = dict(identity, epoch=0, next_update=0, step=0,
                  completed_training=False, logical_rows_seen=0, padding_rows_seen=0,
@@ -555,6 +590,9 @@ def main():
             write_json(output / "run_identity.json", dict(identity, trainable_parameters=trainable,
                 expert_leaf_modules=len(leaves), runtime_environment=runtime_environment))
         torch.distributed.barrier()
+    if replicas is not None:
+        replicas.verify("resume" if args.resume_from_checkpoint else "start",
+                        moments=bool(args.resume_from_checkpoint))
     if args.export_only:
         summary_path = output / "training_summary.json"
         completion = None
@@ -632,9 +670,15 @@ def main():
             update_started = time.monotonic()
             segment_totals = empty_segment_totals(engine.device)
             real_rows = min(batch, len(order) - update * batch)
+            gradient_sync = None
             for index, weight in local_update_samples(order, update, batch, dp_rank, dp_size):
                 if longest_indices is not None and state["step"] == 1:
                     index = longest_indices[dp_rank]
+                if hasattr(model, "_routing_replay_statistics"):
+                    model._routing_replay_statistics["context"] = {
+                        "phase": "train", "update": state["step"] + 1, "row_index": index,
+                        "row_id": data["train"][index].get("id", data["train"][index].get("row_id")),
+                    }
                 inputs, labels, segments = collate([data["train"][index]], tokenizer.pad_token_id,
                                                    engine.device, return_segments=True)
                 values, totals = loss_function(engine(**inputs, use_cache=False).logits, labels, segments=segments)
@@ -649,8 +693,12 @@ def main():
                     raise FloatingPointError("Nonfinite training loss")
                 losses += loss.detach().double() * weight
                 engine.backward(loss * weight)
+                if replicas is not None and engine.is_gradient_accumulation_boundary():
+                    gradient_sync = replicas.canonicalize_gradients()
                 engine.step()
                 del loss, inputs, labels, segments, values, totals
+            if replicas is not None:
+                replicas.verify(f"update {state['step'] + 1}")
             state.update(step=state["step"] + 1, epoch=epoch, next_update=update + 1)
             state["logical_rows_seen"] += real_rows
             state["padding_rows_seen"] += batch - real_rows
@@ -665,6 +713,9 @@ def main():
                     "train/real_rows": real_rows,
                     "train/elapsed_seconds": time.monotonic() - started,
                     "train/update_seconds": update_seconds,
+                    **({"train/tp_gradient_sync_max_abs_change": gradient_sync["max_abs_change"],
+                        "train/tp_gradient_sync_max_abs_gradient": gradient_sync["max_abs_gradient"]}
+                       if gradient_sync else {}),
                     **reduce_loss_segment_metrics(segment_totals, "train", group=dp_group)})
             if (eval_steps and state["step"] % eval_steps == 0
                     and state["step"] < max_steps and update + 1 < updates_per_epoch):

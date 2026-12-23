@@ -10,7 +10,7 @@ import torch
 from transformers import AutoConfig
 
 from scripts.world_model_comparison_handoff import (
-    create_gate_override, create_parent_validation_receipt, load_parent_adapter, load_parent_full_weights,
+    _validate_gate, create_gate_override, create_parent_validation_receipt, load_parent_adapter, load_parent_full_weights,
     validate_parent_export,
 )
 from scripts.world_model_s0_comparison import file_sha256
@@ -144,6 +144,43 @@ class CurriculumHandoffTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     create_gate_override(parent, report, self.directory / "must-not-exist.json", **approval)
                 self.assertFalse((self.directory / "must-not-exist.json").exists())
+
+    def test_s4_tiered_gate_requires_all_family_and_near_cutoff_checks(self):
+        from runtime.world_model.s4.evaluation import tiered_gate
+
+        config = json.loads((ROOT / "config/world_model_s4_generation.json").read_text())
+        settings = config["gate"]
+        records, answers = [], {}
+        for family in settings["family_floors"]:
+            records.append({"row_id": family, "question_family": family, "valid_trajectory": True,
+                            "exact_tool_calls": True, "structured_accuracy": True})
+            answers[family] = {"scoring_metadata": {
+                "catalog_case_id": settings["banded_types"][0], "stratum": "just_beyond"}}
+        gate = tiered_gate(records, answers, settings)
+        gate["checks"].update(network_used_false=True, complete_coverage=True, promotion_eligible=True)
+        export = {"stage": "s4", "method_id": "fixture-s4-full", "run_id": "fixture-run"}
+        metrics = dict(export, train_run_id=export["run_id"], split="validation",
+                       checkpoint_identity_sha256="a" * 64, evaluation_contract=config["evaluation_contract"],
+                       evaluator_manifest_sha256="b" * 64, complete_coverage=True, diagnostic=False,
+                       overall={"row_count": len(records)}, families={family: {} for family in answers}, gate=gate)
+        report = self.directory / "s4-validation.json"
+        report.write_text(json.dumps({"metrics": metrics}))
+        self.assertTrue(_validate_gate(report, export, "a" * 64)["gate"]["passed"])
+
+        changes = [{"complete_coverage": False}, {"diagnostic": True}, {"families": {}},
+                   {"evaluation_contract": "other"}, {"checkpoint_identity_sha256": "other"}]
+        for name in (*settings["family_floors"], "just_beyond", "family_coverage", "complete_coverage"):
+            failed = copy.deepcopy(gate)
+            failed["checks"][name] = False
+            changes.append({"gate": failed})
+            missing = copy.deepcopy(gate)
+            del missing["checks"][name]
+            changes.append({"gate": missing})
+        for change in changes:
+            with self.subTest(change=change):
+                report.write_text(json.dumps(dict(metrics, **change)))
+                with self.assertRaises(ValueError):
+                    _validate_gate(report, export, "a" * 64)
 
     def test_production_requires_same_stage_model_mode_tokenizer_and_complete_weights(self):
         parent = self.fixture_export()

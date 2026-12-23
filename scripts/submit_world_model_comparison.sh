@@ -1,17 +1,17 @@
 #!/bin/bash
 # Submit one curriculum comparison arm. --dry-run validates and prints only.
-# Usage: bash scripts/submit_world_model_comparison.sh smoke|pilot|train s0|s1|s2 METHOD_ID [--dry-run]
+# Usage: bash scripts/submit_world_model_comparison.sh smoke|pilot|train s0|s1|s2|s3|s4 METHOD_ID [--dry-run]
 # S1/S2 pilot/train require PARENT_EXPORT and PARENT_VALIDATION_REPORT for that arm.
 # RESUME_CHECKPOINT instead resumes the existing run; EXPORT_ONLY=1 exports it.
 set -euo pipefail
 die() { echo "[ERROR] $*" >&2; exit 2; }
-[[ $# -ge 3 ]] || die "Usage: $0 smoke|pilot|train s0|s1|s2 METHOD_ID [--dry-run]"
+[[ $# -ge 3 ]] || die "Usage: $0 smoke|pilot|train s0|s1|s2|s3|s4 METHOD_ID [--dry-run]"
 mode="$1"
 stage="$2"
 method="$3"
 shift 3
 [[ "${mode}" == smoke || "${mode}" == pilot || "${mode}" == train ]] || die "Choose smoke, pilot, or train."
-[[ "${stage}" == s0 || "${stage}" == s1 || "${stage}" == s2 ]] || die "Choose s0, s1, or s2."
+[[ "${stage}" == s0 || "${stage}" == s1 || "${stage}" == s2 || "${stage}" == s3 || "${stage}" == s4 ]] || die "Choose s0, s1, s2, s3, or s4."
 dry_run=0
 if [[ $# -eq 1 && "$1" == --dry-run ]]; then dry_run=1
 elif [[ $# -ne 0 ]]; then die "Unexpected arguments: $*"

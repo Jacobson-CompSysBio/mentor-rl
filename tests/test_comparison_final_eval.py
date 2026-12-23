@@ -81,6 +81,20 @@ class FinalEvalTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 final_eval.payload(self.write(**changes), self.export)
 
+    def test_s4_publishes_structured_counts_and_family_accuracy(self):
+        def section(correct, rows):
+            return {"row_count": rows, "structured_accuracy_count": correct,
+                    "valid_trajectory_count": rows, "exact_tool_calls_count": rows}
+
+        path = self.write(stage="s4", split="validation", checkpoint_stage="s4",
+                          overall=section(195, 200),
+                          families={"S4.1": section(100, 100), "S4.4": section(95, 100)})
+        values = final_eval.payload(path, self.export)["values"]
+        self.assertEqual(values["final_eval/s4_validation/structured_accuracy"], 0.975)
+        self.assertEqual(values["final_eval/s4_validation/worst_family_accuracy"], 0.95)
+        self.assertEqual(values["final_eval/s4_validation/exact_tool_calls"], 1.0)
+        self.assertEqual(values["final_eval/s4_validation/gate_passed"], 1)
+
     def publish(self, state):
         record = final_eval.payload(self.write(), self.export)
         starts, runs, looked_up = [], [], []

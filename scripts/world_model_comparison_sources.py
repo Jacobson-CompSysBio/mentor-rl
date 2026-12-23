@@ -24,7 +24,8 @@ if str(ROOT) not in sys.path:
 from scripts.world_model_s0_comparison import file_sha256
 
 STARTS = ("world_model_comparison*.slurm", "scripts/world_model_comparison_pipeline.py",
-          "runtime/world_model/*.py", "runtime/world_model/*.yaml")
+          "runtime/world_model/*.py", "runtime/world_model/*.yaml",
+          "runtime/world_model/s[34]/*.py")
 # A repository file named in code or a launcher, such as a script a job starts.
 NAMED_PATH = re.compile(r"\b(?:scripts|runtime|utils)/[\w/.-]+\.(?:py|slurm|sh|yaml)\b|\b[\w-]+\.slurm\b")
 

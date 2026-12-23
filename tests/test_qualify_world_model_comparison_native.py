@@ -86,6 +86,18 @@ def test_s2_preflight_derives_1243_updates_and_8192_context_from_pinned_inputs(s
         native.preflight(*args, source_receipt=receipt)
 
 
+def test_canonical_router_preflight_requires_twenty_updates_and_gpu_parity(s2_preflight, monkeypatch):
+    args, receipt, _, matrix = s2_preflight
+    matrix['shared_settings']['activation_checkpointing_overrides'] = {'gpt_oss_120b': 'reentrant_with_consistent_routing_v3'}
+    monkeypatch.setenv('NATIVE_PILOT_UPDATES', '20')
+    monkeypatch.setenv('NATIVE_ROUTER_PARITY', '1')
+    report = native.preflight(*args, parent_export='parent', parent_report='gate', source_receipt=receipt)
+    assert report['pilot_updates'] == 20
+    monkeypatch.setenv('NATIVE_PILOT_UPDATES', '3')
+    with pytest.raises(ValueError, match='twenty native updates'):
+        native.preflight(*args, parent_export='parent', parent_report='gate', source_receipt=receipt)
+
+
 @pytest.mark.parametrize('change,reason', [('context', 'context differs'), ('cache', 'cache differs'), ('code', 'Trainer source identity')])
 def test_s2_preflight_rejects_context_cache_or_code_mismatches(s2_preflight, change, reason):
     args, receipt, source, matrix = s2_preflight

@@ -29,6 +29,14 @@ def stage_method(base, stage):
     return base.replace("-s0-", f"-{stage}-")
 
 
+def job_name(plan, arm, stage, action):
+    """Keep concurrent experiments' jobs and alarm watchers independent."""
+    suffix = plan.get("job_name_suffix", "")
+    if not isinstance(suffix, str) or (suffix and re.fullmatch(r"[A-Za-z0-9_-]+", suffix) is None):
+        raise ValueError("Job name suffix must contain only letters, digits, underscores or hyphens")
+    return f"cmp_{stage_method(arm, stage)}_{action}" + (f"_{suffix}" if suffix else "")
+
+
 def stage_config(plan, stage):
     """Resolve a version's pinned matrix without changing historical plans."""
     pin = plan.get("stage_configs", {}).get(stage)
@@ -257,7 +265,7 @@ def submit(plan_path, plan, arm, stage, action, *, dependency=None, indices=None
     command = ["sbatch", "--parsable", f"--nodes={nodes}", f"--ntasks={ranks}",
         f"--ntasks-per-node={8 if action not in {'merge', 'start_evaluation', 'native_lora_export'} else 1}",
         f"--gpus-per-node={8 if action not in {'merge', 'start_evaluation', 'native_lora_export'} else 0}", f"--time={hours}:00:00",
-        f"--job-name=cmp_{stage_method(arm, stage)}_{action}", "--export=ALL"]
+        f"--job-name={job_name(plan, arm, stage, action)}", "--export=ALL"]
     if action in {"start_evaluation", "native_lora_export"}:
         command.append("--cpus-per-task=1")
     command += node_exclusions(plan, run_exclusions(plan, arm, stage) if action == "train" else ())
@@ -370,7 +378,7 @@ def submit_evaluation_allocation(plan_path, plan, arm, stage, *, split, evaluate
         environment.pop(name, None)
     command = ["sbatch", "--parsable", f"--nodes={nodes}", f"--ntasks={nodes * 8}",
         "--ntasks-per-node=8", "--gpus-per-node=8", f"--time={hours}:00:00",
-        f"--job-name=cmp_{spec['method_id']}_{split}_{evaluated_stage}", "--export=ALL",
+        f"--job-name={job_name(plan, arm, stage, f'{split}_{evaluated_stage}')}", "--export=ALL",
         *node_exclusions(plan), str(ROOT / "world_model_comparison_validation_eval.slurm")]
     try:
         result = subprocess.run(command, cwd=ROOT, env=environment, check=True, capture_output=True, text=True)
@@ -399,7 +407,7 @@ def schedule_evaluation(plan_path, plan, arm, stage, *, split="validation", eval
     settings = plan["evaluation"][spec["model"]]
     count = settings["replicas"]
     evaluated_stage = evaluated_stage or stage
-    if (split not in {"validation", "test"} or evaluated_stage not in {"s0", "s1", "s2", "s3"}
+    if (split not in {"validation", "test"} or evaluated_stage not in {"s0", "s1", "s2", "s3", "s4"}
             or int(evaluated_stage[1:]) > int(stage[1:])
             or split == "validation" and evaluated_stage != stage):
         raise ValueError("Evaluation split or curriculum stage is invalid")
@@ -518,6 +526,34 @@ def _run_generation_alarms(plan, spec, stage, action, matrix_path, directory, co
     return result
 
 
+def verify_routing_qualification(plan, matrix_path, spec):
+    """Check native evidence or an explicit user waiver pinned to this launch."""
+    from scripts.train_sft_s0_zero3 import code_identity
+    waiver = plan.get("qualification_waiver")
+    if waiver is not None:
+        if (waiver.get("authorized_by") != "user" or not waiver.get("instruction")
+                or waiver.get("method_id") != spec["method_id"]
+                or waiver.get("matrix_sha256") != file_sha256(matrix_path)
+                or waiver.get("source_receipt_sha256") != plan.get("source_receipt", {}).get("sha256")):
+            raise ValueError("User qualification waiver differs from the production launch")
+        return {"status": "waived", **waiver}
+    pin = plan.get("qualification_evidence", {})
+    path = Path(pin.get("path", "missing-routing-qualification"))
+    if not path.is_file():
+        raise ValueError("Canonical routing requires a passed native qualification before production")
+    report = json.loads(path.read_text())
+    preflight = report.get("preflight", {})
+    if (report.get("passed") is not True or report.get("method_id") != spec["method_id"]
+            or report.get("matrix_sha256") != file_sha256(matrix_path)
+            or report.get("code_sha256") != code_identity()
+            or report.get("source_receipt_sha256") != plan.get("source_receipt", {}).get("sha256")
+            or preflight.get("activation_checkpointing") != "reentrant_with_consistent_routing_v3"
+            or preflight.get("pilot_updates", 0) < 20
+            or report.get("optimizer_updates", 0) < preflight["pilot_updates"] + 1):
+        raise ValueError("Native routing qualification differs from the production code, recipe, or required updates")
+    return {"path": str(path.resolve()), "sha256": file_sha256(path), "job_id": report["job_id"]}
+
+
 def execute(plan_path, plan, arm, stage, action):
     directory = run_directory(plan, arm, stage)
     directory.mkdir(parents=True, exist_ok=True)
@@ -572,6 +608,10 @@ def execute(plan_path, plan, arm, stage, action):
         schedule_evaluation(plan_path, plan, arm, stage)
         return
     if action == "train":
+        policy = matrix["shared_settings"].get("activation_checkpointing_overrides", {}).get(
+            spec["model"], matrix["shared_settings"].get("activation_checkpointing"))
+        if policy == "reentrant_with_consistent_routing_v3":
+            write_json(directory / "routing_qualification.json", verify_routing_qualification(plan, matrix_path, spec))
         attempts = list(directory.glob("training-attempt-*.json"))
         if len(attempts) >= plan.get("max_training_allocations", 32):
             raise ValueError("Training continuation limit reached; inspect throughput before resubmission")
@@ -614,7 +654,7 @@ def execute(plan_path, plan, arm, stage, action):
                     if (resume / "comparison_state.json").is_file() else previous["run_id"]
             else:
                 run_id = f"{spec['method_id']}-train-{os.environ['SLURM_JOB_ID']}"
-            watcher = f"cmp_{stage_method(arm, stage)}_alarm_watch"
+            watcher = job_name(plan, arm, stage, "alarm_watch")
             status = {"schema_version": "mentor-rl-comparison-external-training-status-v1",
                       "state": "running", "run_id": run_id, "method_id": spec["method_id"],
                       "stage": stage, "matrix_sha256": file_sha256(matrix_path),

@@ -26,7 +26,7 @@ export NATIVE_OUTPUT_ROOT="${NATIVE_OUTPUT_ROOT:?}"
 # The preflight below checks the node count against the arm's DP size.
 [[ "${SLURM_NTASKS:-0}" == "$(( 8 * ${SLURM_JOB_NUM_NODES:-${SLURM_NNODES:-0}} ))" ]] || die "Native qualification requires eight ranks per node."
 case "${STAGE}:${METHOD_ID}" in
-  s0:oss120b-s0-full|s0:inkling-s0-lora-r32|s0:inkling-s0-full|s1:oss120b-s1-full|s2:oss120b-s2-full|s2:oss120b-s2-lora-r32|s3:oss120b-s3-full) ;;
+  s0:oss120b-s0-full|s0:inkling-s0-lora-r32|s0:inkling-s0-full|s1:oss120b-s1-full|s2:oss120b-s2-full|s2:oss120b-s2-lora-r32|s3:oss120b-s3-full|s4:oss120b-s4-full) ;;
   *) die "Unsupported native qualification stage/arm." ;;
 esac
 export COMPARISON_PYTHON="${COMPARISON_PYTHON:-/lustre/orion/syb111/proj-shared/Personal/krusepi/environments/mentor-hf-moe/bin/python}"
@@ -65,11 +65,14 @@ mapfile -t native_paths <<< "${resolved_paths}"
 [[ ${#native_paths[@]} == 4 ]] || die "Invalid qualification path plan."
 export SOURCE_RECEIPT="${native_paths[0]}" NATIVE_OUTPUT_ROOT="${native_paths[1]}"
 export RUN_CONFIG="${native_paths[2]}" QUALIFICATION_EVIDENCE_DIR="${native_paths[3]}"
+export ROUTER_PARITY_OUTPUT="${QUALIFICATION_EVIDENCE_DIR}/router_parity.json"
 pilot_directory="${NATIVE_OUTPUT_ROOT}/${METHOD_ID}/job-${SLURM_JOB_ID}"
 [[ ! -e "${pilot_directory}" ]] || die "Native qualification output already exists."
 [[ ! -e "${QUALIFICATION_EVIDENCE_DIR}/preflight.json" && ! -e "${QUALIFICATION_EVIDENCE_DIR}/qualification.json" ]] || die "Qualification evidence already exists."
 export OUTPUT_DIR="${pilot_directory}/training"
-export MODE=pilot PILOT_UPDATES=3 WANDB_MODE=disabled EXPORT_ONLY=0
+export NATIVE_PILOT_UPDATES="${NATIVE_PILOT_UPDATES:-3}"
+[[ "${NATIVE_PILOT_UPDATES}" =~ ^[1-9][0-9]*$ && "${NATIVE_PILOT_UPDATES}" -ge 3 ]] || die "Native pilot requires at least three updates."
+export MODE=pilot PILOT_UPDATES="${NATIVE_PILOT_UPDATES}" WANDB_MODE=disabled EXPORT_ONLY=0
 export PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 unset RANK WORLD_SIZE LOCAL_RANK WANDB_SERVICE WANDB_SERVICE_TRANSPORT
 unset RESUME_CHECKPOINT EXPORT_DIR RESUME_STATE_SHA256 RESUME_COMPLETE_SHA256
@@ -77,7 +80,7 @@ unset RESUME_CHECKPOINT EXPORT_DIR RESUME_STATE_SHA256 RESUME_COMPLETE_SHA256
 arguments=(--config "${RUN_CONFIG}" --method-id "${METHOD_ID}"
   --source-receipt "${SOURCE_RECEIPT}" --snapshot-sha256 "${SOURCE_RECEIPT_SHA256}"
   --matrix-sha256 "${MATRIX_SHA256}" --training-dir "${OUTPUT_DIR}")
-if [[ "${STAGE}" == s1 || "${STAGE}" == s2 || "${STAGE}" == s3 ]]; then
+if [[ "${STAGE}" == s1 || "${STAGE}" == s2 || "${STAGE}" == s3 || "${STAGE}" == s4 ]]; then
   arguments+=(--parent-export "${PARENT_EXPORT:?}" --parent-validation-report "${PARENT_VALIDATION_REPORT:?}")
   [[ "$(sha256sum "${PARENT_EXPORT}/comparison_export.json" | awk '{print $1}')" == "${PARENT_EXPORT_SHA256:?}" ]] || die "Parent export identity changed."
   [[ "$(sha256sum "${PARENT_VALIDATION_REPORT}" | awk '{print $1}')" == "${PARENT_VALIDATION_SHA256:?}" ]] || die "Parent validation identity changed."
@@ -89,16 +92,20 @@ fi
 source scripts/check_comparison_nodes.sh
 "${COMPARISON_PYTHON}" scripts/qualify_world_model_comparison_native.py "${arguments[@]}" \
   --preflight-only --output "${QUALIFICATION_EVIDENCE_DIR}/preflight.json"
+if [[ "${NATIVE_ROUTER_PARITY:-0}" == 1 ]]; then
+  ROUTER_PARITY_ONLY=1 bash world_model_comparison.slurm > "${QUALIFICATION_EVIDENCE_DIR}/router_parity.log" 2>&1
+fi
 bash world_model_comparison.slurm
-if [[ "${STAGE}" == s1 || "${STAGE}" == s2 || "${STAGE}" == s3 ]]; then
-  export RESUME_CHECKPOINT="${OUTPUT_DIR}/checkpoint-step-000003"
-  [[ -f "${RESUME_CHECKPOINT}/CHECKPOINT_COMPLETE" ]] || die "The third-update checkpoint is incomplete."
+if [[ "${STAGE}" == s1 || "${STAGE}" == s2 || "${STAGE}" == s3 || "${STAGE}" == s4 ]]; then
+  printf -v pilot_tag 'checkpoint-step-%06d' "${NATIVE_PILOT_UPDATES}"
+  export RESUME_CHECKPOINT="${OUTPUT_DIR}/${pilot_tag}"
+  [[ -f "${RESUME_CHECKPOINT}/CHECKPOINT_COMPLETE" ]] || die "The pilot checkpoint is incomplete."
   cp "${RESUME_CHECKPOINT}/comparison_state.json" "${pilot_directory}/resume_source.json"
   export RESUME_STATE_SHA256 RESUME_COMPLETE_SHA256
   RESUME_STATE_SHA256="$(sha256sum "${RESUME_CHECKPOINT}/comparison_state.json" | awk '{print $1}')"
   RESUME_COMPLETE_SHA256="$(sha256sum "${RESUME_CHECKPOINT}/CHECKPOINT_COMPLETE" | awk '{print $1}')"
   unset PARENT_EXPORT PARENT_VALIDATION_REPORT
-  export PILOT_UPDATES=4
+  export PILOT_UPDATES="$(( NATIVE_PILOT_UPDATES + 1 ))"
   bash world_model_comparison.slurm
 fi
 "${COMPARISON_PYTHON}" scripts/qualify_world_model_comparison_native.py "${arguments[@]}" \

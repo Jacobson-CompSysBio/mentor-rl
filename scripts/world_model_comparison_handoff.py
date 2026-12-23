@@ -132,7 +132,19 @@ def _validation_metrics(report_path: Path, export: dict, receipt_sha256: str,
             raise ValueError("Gate override must name exactly the failed, overridable checks")
     elif gate.get("passed") is not True or _failed_checks(checks):
         raise ValueError("Parent structured validation gate did not pass")
-    if not ({"structured_answer_accuracy", "family_final_answer_accuracy", "final_answer"} & set(checks)):
+    if metrics["stage"] == "s4":
+        # S4 gates structured correctness by family and near-cutoff stratum,
+        # rather than the single accuracy check used by earlier stages.
+        floors = gate.get("thresholds", {}).get("family_floors", {})
+        required = {*floors, "valid_trajectory", "exact_tool_calls", "just_beyond", "family_coverage",
+                    "network_used_false", "complete_coverage", "promotion_eligible"}
+        if (metrics.get("evaluation_contract") != "held_out_s4_structured_rollout_v1"
+                or gate.get("profile") != "s4_tiered_v1" or gate.get("mode") != "gate"
+                or not floors or set(floors) != set(metrics.get("families", {}))
+                or not required.issubset(checks)
+                or metrics.get("complete_coverage") is not True or metrics.get("diagnostic") is not False):
+            raise ValueError("Parent gate lacks supported S4 structured-answer correctness checks")
+    elif not ({"structured_answer_accuracy", "family_final_answer_accuracy", "final_answer"} & set(checks)):
         raise ValueError("Parent gate lacks a supported structured-answer correctness check")
     overall = metrics.get("overall", {})
     count = overall.get("row_count")
@@ -267,7 +279,7 @@ def validate_parent_export(parent_dir: Path, matrix: dict, arm: dict, *,
     parent_dir = Path(parent_dir).resolve()
     export, digest = _read_export(parent_dir, allow_tiny=allow_tiny)
     stage = matrix.get("stage")
-    if (matrix.get("initialization") != "previous_stage_export" or stage not in {"s1", "s2", "s3"}
+    if (matrix.get("initialization") != "previous_stage_export" or stage not in {"s1", "s2", "s3", "s4"}
             or matrix.get("parent_stage") != f"s{int(stage[1:]) - 1}"):
         raise ValueError("Expected an adjacent curriculum transition")
     expected_method = arm.get("parent_method_id", arm["method_id"].replace(f"-{stage}-", f"-{matrix['parent_stage']}-"))
@@ -277,8 +289,8 @@ def validate_parent_export(parent_dir: Path, matrix: dict, arm: dict, *,
         if key not in export or export[key] != expected:
             raise ValueError(f"Parent export {key} differs from this curriculum arm")
     parent_evaluator = None
-    if stage == "s3" and export.get("matrix_sha256") != matrix["qualified_parent_recipe"]["sha256"]:
-        raise ValueError("The S2 parent was not trained with the pinned recipe")
+    if stage in {"s3", "s4"} and export.get("matrix_sha256") != matrix["qualified_parent_recipe"]["sha256"]:
+        raise ValueError("The preceding-stage parent was not trained with the pinned recipe")
     native_lora = matrix.get("native_s1_lora_parent") if arm["mode"] == "lora" else None
     if matrix.get("lattice_promotion") is not None:
         recipe = matrix["qualified_parent_recipe"]
